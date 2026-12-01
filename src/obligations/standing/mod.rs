@@ -1,18 +1,18 @@
-//! Ce qui empêche `app lift`: l'état des obligations du dépôt, une fois les décisions humaines
-//! comptées. Le registre dit ce que l'original offre, les preuves disent ce que les cas
-//! enregistrés exercent, et ce module dit ce qui reste à une personne à décider.
+//! What stops `app lift`: the standing of the repository's obligations, once the human decisions
+//! are counted. The registry says what the original offers, the evidence says what the recorded
+//! cases exercise, and this module says what is left for a person to decide.
 //!
-//! Trois choses bloquent, sans exception de langage ni de forme d'appli:
-//! 1. une obligation sans cas enregistré que personne n'a levée (`waive`);
-//! 2. une famille dont l'état n'est pas `complete` et qu'aucune attestation à jour ne couvre
-//!    (`attest`): ce que le registre ne voit pas, c'est la personne qui le signe;
-//! 3. un fichier attendu d'un cas enregistré qui contient un joker de lignes `...`, ou qu'on n'a
-//!    pas pu ouvrir pour le savoir.
+//! Three things block, with no exception for language or app shape:
+//! 1. an obligation with no recorded case that nobody has waived (`waive`);
+//! 2. a family whose state is not `complete` and that no up-to-date attestation covers
+//!    (`attest`): what the registry cannot see, a person signs for;
+//! 3. an expected file of a recorded case that holds a `...` line wildcard, or that could not be
+//!    opened to find out.
 //!
-//! Chaque décision est un ADR dans `rust/DECISIONS.md` et une entrée de
-//! `rust/obligations-decisions.toml`. Le sens dangereux est un faux « rien ne bloque »: une
-//! attestation se périme dès que l'empreinte de la famille change, un joker levé se reconnaît à
-//! son contenu, et ce qu'on ne sait pas lire reste bloquant.
+//! Each decision is an ADR in `rust/DECISIONS.md` and an entry in
+//! `rust/obligations-decisions.toml`. The dangerous direction is a false "nothing blocks": an
+//! attestation goes stale as soon as the family's fingerprint changes, a waived wildcard is
+//! recognised by its content, and what cannot be read stays blocking.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -41,29 +41,29 @@ pub use fallbacks::{
     STORED_FILE as FALLBACKS_FILE, run as run_fallbacks, text as fallbacks_text,
 };
 
-/// Version du format de l'état.
+/// Version of the standing format.
 pub const STANDING_SCHEMA: &str = "rust-anything/standing@1";
-/// Nombre d'éléments montrés par groupe dans le texte; le JSON les liste tous.
+/// Number of items shown per group in the text; the JSON lists them all.
 const SHOWN: usize = 50;
-/// La fin que `lift_blockers` met à chacune de ses lignes (après `obligations <repo> `). Un
-/// lecteur qui doit reconnaître une telle ligne (le serveur MCP) cherche ce texte, au lieu d'en
-/// recopier un autre: une phrase changée ici change ce qu'il reconnaît.
+/// The ending `lift_blockers` puts on each of its lines (after `obligations <repo> `). A reader
+/// that must recognise such a line (the MCP server) looks for this text instead of copying
+/// another: a sentence changed here changes what it recognises.
 pub const LISTS_THEM_ALL: &str = "--check` lists them all";
-/// Nombre d'identifiants cités par ligne de blocage de `lift`.
+/// Number of ids cited per blocker line of `lift`.
 const CITED: usize = 10;
 
-/// L'état des obligations d'un dépôt.
+/// The standing of a repository's obligations.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Standing {
     pub schema: String,
     pub language: Lang,
-    /// Ce qui empêche `app lift`.
+    /// What stops `app lift`.
     pub blocking: Blocking,
-    /// Les éléments qu'une décision lève, avec son ADR.
+    /// The items a decision waives, with its ADR.
     pub waived: Vec<WaivedItem>,
-    /// Les familles dont l'attestation est à jour.
+    /// The families whose attestation is up to date.
     pub attested: Vec<AttestedFamily>,
-    /// Ce qu'une décision nomme et qui n'existe plus, ou qui n'a plus à être levé.
+    /// What a decision names that no longer exists, or that no longer needs a waiver.
     pub notes: Vec<String>,
 }
 
@@ -72,40 +72,40 @@ pub struct Blocking {
     pub uncovered: Vec<Uncovered>,
     pub families: Vec<UnattestedFamily>,
     pub wildcards: Vec<WildcardItem>,
-    /// Ce que le front door a rendu à l'original et que rien n'explique.
+    /// What the front door handed back to the original and nothing explains.
     pub fallbacks: Vec<FallbackItem>,
 }
 
-/// Une obligation sans cas enregistré.
+/// An obligation with no recorded case.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Uncovered {
     pub id: String,
     pub family: Family,
-    /// Pourquoi les règles n'ont rien lié, quand une règle a regardé.
+    /// Why the rules bound nothing, when a rule looked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// Une ligne `--inputs` qui enregistrerait un cas.
+    /// An `--inputs` line that would record a case.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub candidate: Option<String>,
 }
 
-/// Une famille qui n'est pas `complete` et qu'aucune attestation à jour ne couvre.
+/// A family that is not `complete` and that no up-to-date attestation covers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UnattestedFamily {
     pub family: Family,
     pub state: Completeness,
     pub obligations: usize,
-    /// Les sites que le registre n'a pas pu énumérer.
+    /// The sites the registry could not enumerate.
     pub unlisted: usize,
-    /// Pourquoi la famille n'est pas complète, selon le registre.
+    /// Why the family is not complete, according to the registry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// L'attestation qui ne correspond plus au registre, quand il y en a une.
+    /// The attestation that no longer matches the registry, when there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale: Option<StaleAttestation>,
 }
 
-/// Ce qu'une attestation périmée disait de la famille.
+/// What a stale attestation said about the family.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StaleAttestation {
     pub adr: String,
@@ -114,28 +114,28 @@ pub struct StaleAttestation {
     pub unlisted: usize,
 }
 
-/// Un fichier attendu avec un joker de lignes, ou qu'on n'a pas pu ouvrir.
+/// An expected file with a line wildcard, or that could not be opened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WildcardItem {
     pub id: String,
     pub case: String,
     pub field: String,
-    /// Pourquoi le fichier n'est pas ouvert: un tel élément ne se lève pas.
+    /// Why the file is not opened: such an item cannot be waived.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread: Option<String>,
 }
 
-/// Une entrée du journal des fallbacks que ni un cas enregistré ni le registre n'explique.
+/// An entry of the fallback journal that neither a recorded case nor the registry explains.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FallbackItem {
     pub id: String,
-    /// `cli`, `http`, `skipped` ou `truncated` (les deux derniers: on n'en sait que la taille).
+    /// `cli`, `http`, `skipped` or `truncated` (for the last two, only the size is known).
     pub kind: String,
-    /// La ligne de commande ou la requête.
+    /// The command line or the request.
     pub entry: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
-    /// Pourquoi le registre ne l'explique pas.
+    /// Why the registry does not explain it.
     pub why: String,
 }
 
@@ -156,7 +156,7 @@ pub struct AttestedFamily {
 }
 
 impl Standing {
-    /// Combien d'éléments bloquent.
+    /// How many items block.
     pub fn blocking_count(&self) -> usize {
         self.blocking.uncovered.len()
             + self.blocking.families.len()
@@ -164,29 +164,29 @@ impl Standing {
             + self.blocking.fallbacks.len()
     }
 
-    /// Quelque chose empêche-t-il `app lift`?
+    /// Does anything stop `app lift`?
     pub fn blocks(&self) -> bool {
         self.blocking_count() > 0
     }
 }
 
-/// Tout ce qu'il faut lire pour juger un dépôt, lu une fois.
+/// Everything that must be read to judge a repository, read once.
 pub(super) struct World {
     root: PathBuf,
     ledger: Ledger,
     evidence: Evidence,
     wildcards: Vec<wildcard::Found>,
     decisions: Decisions,
-    /// Les règles qui lient un cas, pour juger une entrée du journal des fallbacks.
+    /// The rules that bind a case, to judge an entry of the fallback journal.
     lens: Lens,
-    /// Les entrées rangées dans `rust/obligations-fallbacks.jsonl`, jugées aujourd'hui.
+    /// The entries stored in `rust/obligations-fallbacks.jsonl`, judged today.
     fallbacks: Vec<Judged>,
 }
 
 impl World {
-    /// Lit le dépôt `repo`: les décisions d'abord (un fichier faux est une erreur avant tout
-    /// calcul), puis le registre avec le langage détecté, les preuves et les cas. Le langage n'est
-    /// jamais forcé: `lift` ne le force pas non plus.
+    /// Reads the repository `repo`: the decisions first (a bad file is an error before any
+    /// computation), then the registry with the detected language, the evidence and the cases.
+    /// The language is never forced: `lift` does not force it either.
     pub(super) fn load(repo: &Path) -> Result<Self> {
         let root = repo
             .canonical()
@@ -196,7 +196,7 @@ impl World {
         let evidence = evidence::evidence(&root, &ledger)?;
         let sources = Sources::read(&root)?;
         let wildcards = wildcard::scan(&root, &sources);
-        // Le fichier rangé est lu strictement: une faute est une erreur, jamais « rien ne bloque ».
+        // The stored file is read strictly: a fault is an error, never "nothing blocks".
         let stored = fallbacks::stored(&root)?;
         let lens = Lens::load(&root, &ledger)?;
         let fallbacks = fallbacks::judge(&lens, &ledger, &BTreeSet::new(), stored, false);
@@ -211,13 +211,13 @@ impl World {
         })
     }
 
-    /// Ce que la famille est aujourd'hui, pour l'attester ou juger l'attestation.
+    /// What the family is today, to attest it or to judge the attestation.
     pub(super) fn snapshot(&self, family: Family) -> Option<Snapshot> {
         let report = self.ledger.families.iter().find(|f| f.family == family)?;
-        // L'identifiant et son `detail` (alias d'un drapeau, gestionnaire d'une route...): changer
-        // un alias change ce que la personne a lu, donc l'empreinte. Aucun détecteur n'y met un
-        // numéro de ligne, et `reason` de la famille cite le premier site (`first at f:12`), qui
-        // bougerait avec les lignes: elle reste hors de l'empreinte.
+        // The id and its `detail` (alias of a flag, handler of a route...): changing an alias
+        // changes what the person read, so the fingerprint. No detector puts a line number
+        // there, and the family's `reason` cites the first site (`first at f:12`), which would
+        // move with the lines: it stays out of the fingerprint.
         let mut ids: Vec<(&str, String)> = self
             .ledger
             .obligations
@@ -229,7 +229,7 @@ impl World {
             })
             .collect();
         ids.sort_unstable();
-        // Un site sans numéro de ligne: le fichier et la raison, avec leur multiplicité.
+        // A site without its line number: the file and the reason, with their multiplicity.
         let mut sites: Vec<String> = self
             .ledger
             .unresolved
@@ -258,8 +258,9 @@ impl World {
         })
     }
 
-    /// Ce qui bloquerait sans aucune levée, avec son genre: les obligations sans cas et les jokers
-    /// qu'on a lus. Un fichier qu'on n'a pas ouvert n'en fait pas partie: il ne se lève pas.
+    /// What would block with no waiver at all, by kind: the obligations with no case and the
+    /// wildcards that were read. A file that was not opened is not part of it: it cannot be
+    /// waived.
     pub(super) fn waivable(&self) -> BTreeSet<&str> {
         let mut out: BTreeSet<&str> = self.evidence.uncovered().map(|e| e.id.as_str()).collect();
         out.extend(
@@ -380,7 +381,8 @@ impl World {
         }
     }
 
-    /// Les identifiants levés qui ne lèvent plus rien: l'obligation a un cas, ou n'existe plus.
+    /// The waived ids that no longer waive anything: the obligation has a case, or no longer
+    /// exists.
     fn waiver_notes(&self, waived: &BTreeMap<&str, &Waive>) -> Vec<String> {
         let blocking = self.waivable();
         let known: BTreeSet<&str> = self
@@ -430,20 +432,20 @@ fn waived_item(id: &str, w: &Waive) -> WaivedItem {
     }
 }
 
-/// L'état d'une famille au moment où on la regarde.
+/// The state of a family at the moment it is looked at.
 pub(super) struct Snapshot {
     pub family: Family,
     pub state: Completeness,
     pub obligations: usize,
     pub unlisted: usize,
     pub reason: Option<String>,
-    /// Hachage de l'état, des identifiants triés des obligations et des sites non énumérés sans
-    /// leur numéro de ligne: décaler les lignes de la source ne le change pas.
+    /// Hash of the state, the sorted obligation ids and the unenumerated sites without their
+    /// line number: shifting the lines of the source does not change it.
     pub fingerprint: String,
 }
 
-/// Le hachage FNV-1a 64 bits de `bytes`, en 16 chiffres hexadécimaux: le même d'une plateforme et
-/// d'une version de Rust à l'autre, contrairement à `DefaultHasher`.
+/// The 64-bit FNV-1a hash of `bytes`, in 16 hexadecimal digits: the same on every platform and
+/// Rust version, unlike `DefaultHasher`.
 pub(super) fn fnv16(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
@@ -453,14 +455,14 @@ pub(super) fn fnv16(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Ce qui empêche `app lift` dans le dépôt `repo`. Un fichier de décisions ou de liaisons faux est
-/// une erreur: aucune décision n'est appliquée sur un fichier qu'on ne sait pas lire.
+/// What stops `app lift` in the repository `repo`. A bad decisions or bindings file is an error:
+/// no decision is applied on a file that cannot be read.
 pub fn standing(repo: &Path) -> Result<Standing> {
     Ok(World::load(repo)?.standing())
 }
 
-/// Les identifiants levés par `rust/obligations-decisions.toml` du dépôt `repo`, pour `gate`. Un
-/// fichier absent ne lève rien; un fichier faux est une erreur.
+/// The ids waived by `rust/obligations-decisions.toml` of the repository `repo`, for `gate`. A
+/// missing file waives nothing; a bad file is an error.
 pub(crate) fn waived_ids(repo: &Path) -> Result<BTreeSet<String>> {
     let root = repo
         .canonical()
@@ -472,8 +474,8 @@ pub(crate) fn waived_ids(repo: &Path) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-/// Les phrases que `app lift` ajoute à ses blocages: une par groupe, avec la commande qui débloque.
-/// `repo` est le dépôt tel que la personne le nomme, pour recopier les commandes.
+/// The sentences `app lift` adds to its blockers: one per group, with the command that unblocks.
+/// `repo` is the repository as the person names it, to copy the commands.
 pub fn lift_blockers(standing: &Standing, repo: &str) -> Vec<String> {
     let mut out = Vec::new();
     let b = &standing.blocking;
@@ -568,7 +570,7 @@ fn plural(n: usize, noun: &str) -> String {
     }
 }
 
-/// `export 3, flag 1`: le compte par famille, dans l'ordre du registre.
+/// `export 3, flag 1`: the count per family, in the registry's order.
 fn by_family(families: impl Iterator<Item = Family>) -> String {
     let mut counts: BTreeMap<Family, usize> = BTreeMap::new();
     for f in families {
@@ -581,8 +583,8 @@ fn by_family(families: impl Iterator<Item = Family>) -> String {
         .join(", ")
 }
 
-/// L'état pour un humain: par groupe le compte par famille et les premiers éléments, la commande
-/// qui débloque, puis ce qui est levé et attesté.
+/// The standing for a human: per group the count per family and the first items, the command
+/// that unblocks, then what is waived and attested.
 pub fn standing_text(s: &Standing) -> String {
     let mut out = String::new();
     let _ = render(&mut out, s);
@@ -750,7 +752,7 @@ mod tests {
 
     #[test]
     fn the_hash_is_fnv_1a_of_the_bytes() {
-        // Les vecteurs de test publiés de FNV-1a, 64 bits.
+        // The published test vectors of 64-bit FNV-1a.
         assert_eq!(fnv16(b""), "cbf29ce484222325");
         assert_eq!(fnv16(b"a"), "af63dc4c8601ec8c");
         assert_eq!(fnv16(b"foobar"), "85944171f73967e8");

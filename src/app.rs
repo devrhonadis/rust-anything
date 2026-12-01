@@ -670,8 +670,8 @@ fn run_in(
         // is piped. UTF-8 keeps generated Unicode traps recordable; a case can still override it.
         cmd.env("PYTHONIOENCODING", "utf-8");
     }
-    // Le journal des replis est une affaire du front door lancé à la main: une variable exportée dans
-    // le shell ne doit pas faire écrire les rejeux (ni l'original) dans un journal.
+    // The fallback journal belongs to a front door started by hand: a variable exported in the
+    // shell must not make replays (or the original) write to a journal.
     cmd.env_remove(JOURNAL_ENV);
     for key in &case.env_remove {
         cmd.env_remove(key);

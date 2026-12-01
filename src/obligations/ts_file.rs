@@ -1,9 +1,9 @@
-//! Lecture d'un fichier TS/JS pour le registre: tout ce qu'il exporte et nomme, ce qu'il exporte
-//! sans pouvoir le nommer, et chaque `throw` avec la fonction qui le contient.
+//! Reading of a TS/JS file for the registry: everything it exports and names, what it exports
+//! without being able to name it, and every `throw` with the function that contains it.
 //!
-//! Les fonctions exportées viennent de `exported_functions` (une seule source de vérité avec le
-//! pont); le reste (valeurs, énumérations, classes, espaces de noms, `export default`, ré-exports,
-//! CommonJS) vient de l'AST lu ici, en un seul passage pour les exports et un seul pour le reste.
+//! The exported functions come from `exported_functions` (one source of truth with the bridge);
+//! the rest (values, enums, classes, namespaces, `export default`, re-exports, CommonJS) comes
+//! from the AST read here, in one pass for the exports and one for the rest.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -25,14 +25,14 @@ use regex::Regex;
 
 use super::facts::{FileFacts, Lines, MAX_DEPTH, Named, Raise, collapse, dedupe_last, normalize};
 
-/// Les extensions qu'un import relatif peut omettre ou réécrire (`./x.js` pour `x.ts`).
+/// The extensions a relative import may omit or rewrite (`./x.js` for `x.ts`).
 const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 static EXTENSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\.(?:[cm]?[jt]s|[jt]sx)$").expect("valid regex"));
 
-/// Les chemins que `specifier`, écrit dans `file`, peut désigner: tel quel, avec une extension
-/// ajoutée ou réécrite, ou comme dossier à `index`. Vide quand il sortirait de la racine.
+/// The paths that `specifier`, written in `file`, can stand for: as is, with an extension added
+/// or rewritten, or as a folder holding `index`. Empty when it would leave the root.
 pub(super) fn candidates(file: &str, specifier: &str) -> Vec<String> {
     let dir = file.rsplit_once('/').map_or("", |(d, _)| d);
     match normalize(&format!("{dir}/{specifier}")) {
@@ -41,7 +41,7 @@ pub(super) fn candidates(file: &str, specifier: &str) -> Vec<String> {
     }
 }
 
-/// Les chemins qu'un chemin sans extension, déjà depuis la racine, peut désigner.
+/// The paths that a path without an extension, already from the root, can stand for.
 pub(super) fn expand(base: &str) -> Vec<String> {
     let base = base.to_string();
     let bare = EXTENSION.replace(&base, "").to_string();
@@ -55,7 +55,7 @@ pub(super) fn expand(base: &str) -> Vec<String> {
     out
 }
 
-/// Le fichier inventorié (`known`) vers lequel pointe `specifier`, écrit depuis `file`.
+/// Whether `specifier`, written in `file`, points to a file of the inventory (`known`).
 pub(super) fn resolves(file: &str, specifier: &str, known: &HashSet<String>) -> bool {
     candidates(file, specifier)
         .iter()
@@ -66,14 +66,14 @@ fn is_relative(specifier: &str) -> bool {
     specifier.starts_with("./") || specifier.starts_with("../")
 }
 
-/// Emboîtement de parenthèses, crochets et accolades au-delà duquel un fichier n'est pas donné au
-/// parseur: un niveau y coûte plus de pile que l'octet qui l'ouvre n'en réserve (`on_stack_for`).
+/// Nesting of parentheses, brackets and braces beyond which a file is not given to the parser: a
+/// level there costs more stack than the byte that opens it reserves (`on_stack_for`).
 const MAX_BRACKET_NESTING: usize = 1000;
 
-/// La ligne où les parenthèses, crochets et accolades ouverts dépassent `MAX_BRACKET_NESTING`.
-/// Une estimation qui compte aussi ceux des chaînes et des commentaires: se tromper ainsi ne coûte
-/// qu'un site de trop, jamais un fichier lu à moitié. Les chevrons ne comptent pas: `a < b` n'en
-/// ferme aucun, et un fichier ordinaire dépasserait la limite à force de comparaisons.
+/// The line where the open parentheses, brackets and braces exceed `MAX_BRACKET_NESTING`.
+/// An estimate that also counts those inside strings and comments: being wrong this way costs
+/// one site too many, never a file read halfway. Angle brackets do not count: `a < b` closes
+/// none, and an ordinary file would pass the limit through comparisons alone.
 fn nests_too_deep(source: &str) -> Option<u32> {
     let mut depth = 0usize;
     let mut line = 1u32;
@@ -93,10 +93,10 @@ fn nests_too_deep(source: &str) -> Option<u32> {
     None
 }
 
-/// Ce que `read` sait d'un fichier TS/JS.
+/// What `read` knows about a TS/JS file.
 pub(super) fn read(path: &str, source: &str) -> FileFacts {
-    // Le parseur descend récursivement: un fichier dont les crochets s'emboîtent trop profond
-    // ferait déborder la pile avant que ce lecteur ne voie un seul nœud.
+    // The parser descends recursively: a file whose brackets nest too deep would overflow the
+    // stack before this reader sees a single node.
     if let Some(line) = nests_too_deep(source) {
         return FileFacts {
             unreadable: vec![(
@@ -163,8 +163,8 @@ fn read_file(path: &str, source: &str) -> FileFacts {
     };
     walk.visit_program(&ret.program);
 
-    // Une affectation CommonJS lue ici remplace ce que `exported_functions` en dit: elle donne la
-    // ligne de l'affectation et, pour une réaffectation, la dernière l'emporte.
+    // A CommonJS assignment read here replaces what `exported_functions` says about it: it gives
+    // the line of the assignment and, for a reassignment, the last one wins.
     let commonjs: HashSet<&str> = walk.named.iter().map(|n| n.name.as_str()).collect();
     let mut named: Vec<Named> = functions
         .into_iter()
@@ -184,7 +184,7 @@ fn read_file(path: &str, source: &str) -> FileFacts {
     }
 }
 
-/// Un nom déclaré au niveau du fichier, pour résoudre `export { x }`.
+/// A name declared at file level, to resolve `export { x }`.
 enum Local<'p, 'a> {
     Class(&'p Class<'a>),
     Value,
@@ -192,10 +192,10 @@ enum Local<'p, 'a> {
     Function,
 }
 
-/// Les exports de la forme `export ...` du niveau du fichier.
+/// The `export ...` exports at file level.
 struct Module<'p, 'a, 'm> {
     lines: &'m Lines,
-    /// Les fonctions que `exported_functions` a déjà listées.
+    /// The functions that `exported_functions` already listed.
     functions: &'m HashSet<String>,
     locals: HashMap<String, Local<'p, 'a>>,
     named: Vec<Named>,
@@ -203,8 +203,8 @@ struct Module<'p, 'a, 'm> {
     relative: Vec<(u32, String)>,
 }
 
-/// Les noms qu'un motif de liaison déclare. `false` quand le motif est plus profond que la borne:
-/// les noms du dessous ne sont pas lus.
+/// The names a binding pattern declares. `false` when the pattern is deeper than the bound: the
+/// names below it are not read.
 fn binding_names(pattern: &BindingPattern, out: &mut Vec<String>, depth: usize) -> bool {
     if depth >= MAX_DEPTH {
         return false;
@@ -242,7 +242,7 @@ fn is_function_value(init: Option<&Expression>) -> bool {
     )
 }
 
-/// Le nom d'une clé écrite en toutes lettres, `None` pour une clé calculée.
+/// The name of a key written out in full, `None` for a computed key.
 fn static_key(key: &PropertyKey) -> Option<String> {
     key.static_name()
         .and_then(|n| n.as_str().map(str::to_string))
@@ -320,18 +320,18 @@ impl<'p, 'a> Module<'p, 'a, '_> {
                     "`export =` of an expression the scan cannot read".into(),
                 ),
             },
-            // Types seulement, ou des imports: aucune surface à l'exécution.
+            // Types only, or imports: no surface at run time.
             Statement::ExportNamedDeclaration(_)
             | Statement::ExportFromDeclaration(_)
             | Statement::ExportAllDeclaration(_)
             | Statement::TSNamespaceExportDeclaration(_)
             | Statement::ImportDeclaration(_) => {}
-            // Une forme d'export qu'on ne connaît pas ne disparaît pas en silence.
+            // An export form that is not known does not vanish in silence.
             other if other.as_module_declaration().is_some() => {
                 self.unresolve(line, "a module declaration the scan does not handle".into());
             }
-            // Une instruction qui n'est pas une déclaration de module n'exporte rien par cette
-            // voie; les exports CommonJS qu'elle contient sont lus par `Walk`.
+            // A statement that is not a module declaration exports nothing this way; the
+            // CommonJS exports it contains are read by `Walk`.
             _ => {}
         }
     }
@@ -407,7 +407,7 @@ impl<'p, 'a> Module<'p, 'a, '_> {
                 self.class_members(class, "default");
                 debug_assert!(self.named.len() >= before);
             }
-            // Une interface est un type: rien à l'exécution.
+            // An interface is a type: nothing at run time.
             ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => {}
             other => {
                 let local = match other.as_expression() {
@@ -423,8 +423,8 @@ impl<'p, 'a> Module<'p, 'a, '_> {
         }
     }
 
-    /// Une déclaration exportée. `top`: au niveau du fichier, où `exported_functions` a déjà listé
-    /// les fonctions; dans un espace de noms, c'est ici qu'on les liste.
+    /// An exported declaration. `top`: at file level, where `exported_functions` already listed
+    /// the functions; inside a namespace, they are listed here.
     fn declaration(&mut self, declaration: &Declaration, prefix: &str, top: bool, line: u32) {
         match declaration {
             Declaration::VariableDeclaration(v) if !v.declare => {
@@ -463,8 +463,8 @@ impl<'p, 'a> Module<'p, 'a, '_> {
             Declaration::TSImportEqualsDeclaration(_) => {
                 self.unresolve(line, "`export import` alias is not listed".into());
             }
-            // Déclarations ambiantes, types: pas de surface à l'exécution. Les formes sont citées
-            // une à une pour qu'une variante ajoutée à `Declaration` casse la compilation.
+            // Ambient declarations, types: no surface at run time. The forms are named one by one
+            // so that a variant added to `Declaration` breaks the build.
             Declaration::VariableDeclaration(_)
             | Declaration::FunctionDeclaration(_)
             | Declaration::ClassDeclaration(_)
@@ -478,7 +478,7 @@ impl<'p, 'a> Module<'p, 'a, '_> {
     }
 
     fn namespace(&mut self, ns: &TSNamespaceDeclaration, prefix: &str, line: u32) {
-        // La profondeur d'un espace de noms se lit dans son préfixe pointé.
+        // The depth of a namespace is read from its dotted prefix.
         if prefix.matches('.').count() >= MAX_DEPTH {
             self.unresolve(line, "namespaces nested too deeply to read".into());
             return;
@@ -503,7 +503,7 @@ impl<'p, 'a> Module<'p, 'a, '_> {
         }
     }
 
-    /// Une classe exportée: ses membres publics, ou la classe elle-même quand elle n'en a pas.
+    /// An exported class: its public members, or the class itself when it has none.
     fn class(&mut self, class: &Class, name: &str, line: u32) {
         let before = self.named.len();
         self.class_members(class, name);
@@ -522,8 +522,8 @@ impl<'p, 'a> Module<'p, 'a, '_> {
                         self.member(&a.key, name, a.span.start, "accessor");
                     }
                 }
-                // Un bloc `static {}` n'a pas de nom (ce qu'il lève, `Walk` le lit); une
-                // signature d'index est un type.
+                // A `static {}` block has no name (what it throws is read by `Walk`); an index
+                // signature is a type.
                 ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => {}
             }
         }
@@ -564,7 +564,7 @@ impl<'p, 'a> Module<'p, 'a, '_> {
     }
 }
 
-/// Un membre privé n'est pas une surface.
+/// A private member is not a surface.
 fn hidden(key: &PropertyKey, accessibility: Option<TSAccessibility>) -> bool {
     key.is_private_identifier()
         || matches!(
@@ -573,28 +573,28 @@ fn hidden(key: &PropertyKey, accessibility: Option<TSAccessibility>) -> bool {
         )
 }
 
-/// Le parcours de tout l'AST: les affectations CommonJS à n'importe quelle profondeur et les `throw`.
+/// The walk over the whole AST: CommonJS assignments at any depth and the `throw`s.
 struct Walk<'s> {
     source: &'s str,
     lines: &'s Lines,
-    /// Les expressions qui sont des instructions du niveau du fichier.
+    /// The expressions that are statements at file level.
     top_expressions: HashSet<(u32, u32)>,
-    /// Les références à `exports` ou `module.exports` dont l'usage est compris.
+    /// The references to `exports` or `module.exports` whose use is understood.
     handled: HashSet<u32>,
     named: Vec<Named>,
     unresolved: Vec<(u32, String)>,
     raises: Vec<Raise>,
-    /// Les fonctions nommées englobantes; une fonction anonyme n'en ajoute pas.
+    /// The enclosing named functions; an anonymous function adds none.
     owners: Vec<String>,
     classes: Vec<Option<String>>,
-    /// Le nom que la construction qui vient de s'ouvrir donne à la fonction qu'elle contient.
+    /// The name that the construct that just opened gives to the function it contains.
     pending: Option<String>,
-    /// Profondeur d'imbrication des expressions, instructions et types déjà descendus.
+    /// Nesting depth of the expressions, statements and types already descended.
     depth: usize,
     unreadable: Vec<(u32, String)>,
 }
 
-/// Début de l'expression si c'est `exports` ou `module.exports`.
+/// Start of the expression if it is `exports` or `module.exports`.
 fn exports_ref(e: &Expression) -> Option<u32> {
     match e {
         Expression::Identifier(id) if id.name == "exports" => Some(id.span.start),
@@ -615,7 +615,7 @@ fn is_function(e: &Expression) -> bool {
     )
 }
 
-/// Le début statique d'un spécificateur calculé est un chemin relatif (`./${name}`, `'./' + x`).
+/// The static start of a computed specifier is a relative path (`./${name}`, `'./' + x`).
 fn relative_head(e: &Expression) -> bool {
     let relative = |s: &str| s.starts_with("./") || s.starts_with("../");
     match e {
@@ -631,8 +631,8 @@ fn relative_head(e: &Expression) -> bool {
 }
 
 impl Walk<'_> {
-    /// Un arrêt explicite autre qu'un `throw`: `process.exit(2)`, `Promise.reject(...)`,
-    /// `ctx.throw(...)`. `exit(0)` et `exit()` sont une sortie normale.
+    /// An explicit stop other than a `throw`: `process.exit(2)`, `Promise.reject(...)`,
+    /// `ctx.throw(...)`. `exit(0)` and `exit()` are a normal exit.
     fn explicit_failure(&mut self, call: &CallExpression) {
         let Expression::StaticMemberExpression(callee) = &call.callee else {
             return;
@@ -661,7 +661,7 @@ impl Walk<'_> {
     }
 
     fn too_deep(&mut self, offset: u32) {
-        // Une seule fois par fichier: le reste du dessous n'est pas lu non plus.
+        // Once per file: the rest below is not read either.
         if !self
             .unreadable
             .iter()
@@ -677,10 +677,10 @@ impl Walk<'_> {
         }
     }
 
-    /// Un `import(...)` ou un `require(...)` dont le spécificateur n'est pas une chaîne littérale:
-    /// le scanneur d'imports ne le liste pas, donc la fermeture ne le suit pas. Relatif, il charge
-    /// un fichier du dépôt; sinon un module que personne ne nomme (greffon, commande chargée par
-    /// son nom), qui peut aussi être du dépôt.
+    /// An `import(...)` or a `require(...)` whose specifier is not a string literal: the import
+    /// scanner does not list it, so the closure does not follow it. Relative, it loads a file of
+    /// the repository; otherwise a module that nobody names (plugin, command loaded by its
+    /// name), which can also belong to the repository.
     fn computed_import(&mut self, offset: u32, specifier: &Expression) {
         let line = self.line(offset);
         let reason = if relative_head(specifier) {
@@ -700,7 +700,7 @@ impl Walk<'_> {
         self.unresolved.push((line, reason.to_string()));
     }
 
-    /// Un export CommonJS nommé, s'il s'écrit au niveau du fichier.
+    /// A named CommonJS export, if it is written at file level.
     fn exported(&mut self, name: String, offset: u32, top: bool) {
         if top {
             let line = self.line(offset);
@@ -869,8 +869,8 @@ impl<'a> Visit<'a> for Walk<'_> {
                     }
                 }
             }
-            // Une variable ou un motif: pas une propriété de `exports`. Un `exports` qui y
-            // apparaît autrement est relevé par `visit_identifier_reference`.
+            // A variable or a pattern: not a property of `exports`. An `exports` that appears
+            // there otherwise is picked up by `visit_identifier_reference`.
             _ => {}
         }
         if is_function(&it.right) {
@@ -919,8 +919,8 @@ impl<'a> Visit<'a> for Walk<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.explicit_failure(it);
-        // Le premier argument de `require`: une chaîne littérale est suivie par la fermeture,
-        // toute autre forme est un site.
+        // The first argument of `require`: a string literal is followed by the closure, any
+        // other form is a site.
         if matches!(&it.callee, Expression::Identifier(id) if id.name == "require") {
             match it.arguments.first().map(Argument::as_expression) {
                 Some(Some(Expression::StringLiteral(_))) => {}
@@ -933,7 +933,7 @@ impl<'a> Visit<'a> for Walk<'_> {
                             .to_string(),
                     ));
                 }
-                // `require()` sans argument lève à l'exécution et ne charge rien.
+                // `require()` without an argument throws at run time and loads nothing.
                 None => {}
             }
         }
@@ -976,7 +976,7 @@ impl<'a> Visit<'a> for Walk<'_> {
 }
 
 impl Walk<'_> {
-    /// `Object.defineProperty(exports, 'h', ...)` et `Object.assign(module.exports, { a, b })`.
+    /// `Object.defineProperty(exports, 'h', ...)` and `Object.assign(module.exports, { a, b })`.
     fn object_call(&mut self, call: &CallExpression, method: &str, top: bool) {
         let offset = call.span.start;
         match method {
@@ -1107,7 +1107,7 @@ mod tests {
 
     #[test]
     fn comparisons_do_not_count_as_nesting() {
-        // Deux mille `<` jamais refermés: un fichier ordinaire, lu en entier.
+        // Two thousand `<` that are never closed: an ordinary file, read in full.
         let source = format!(
             "{}export function last() {{ throw new Error('x'); }}\n",
             "for (let i = 0; i < n; i++) {}\n".repeat(2000)

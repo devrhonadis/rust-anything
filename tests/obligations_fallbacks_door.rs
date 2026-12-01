@@ -1,10 +1,10 @@
-//! Le journal des fallbacks, écrit par un vrai front door construit: ce qu'il écrit, ce qu'il ne
-//! change pas, et le lecteur strict de `obligations fallbacks` qui le relit.
+//! The fallback journal, written by a real built front door: what it writes, what it does not
+//! change, and the strict reader of `obligations fallbacks` that reads it back.
 //!
-//! Chaque test enregistre l'original dans son propre dossier, construit le front door dans le
-//! `rust/app/target` de ce dossier (deux front doors qui partageraient un `target/` se
-//! remplaceraient leur binaire), et le lance avec et sans `RUST_ANYTHING_FALLBACK_JOURNAL`. Sauté
-//! sans `node` ni `cargo`.
+//! Each test records the original in its own folder, builds the front door in that folder's
+//! `rust/app/target` (two front doors that shared a `target/` would replace each other's binary),
+//! and runs it with and without `RUST_ANYTHING_FALLBACK_JOURNAL`. Skipped without `node` or
+//! `cargo`.
 
 mod common;
 
@@ -73,7 +73,7 @@ fn record(root: &Path, run: &[&str], http: bool) {
     .unwrap();
 }
 
-/// Construit le front door du dépôt (dans son `rust/app/target`) et rend son binaire.
+/// Builds the repository's front door (in its `rust/app/target`) and returns its binary.
 fn build_door(root: &Path) -> PathBuf {
     let door = front_door::front_door(&FrontDoorOptions {
         repo: root,
@@ -107,7 +107,7 @@ fn ran(o: Output) -> Ran {
     }
 }
 
-/// Le front door lancé depuis le dépôt, avec ou sans la variable du journal.
+/// The front door run from the repository, with or without the journal variable.
 fn door(exe: &Path, root: &Path, args: &[&str], journal: Option<&Path>) -> Ran {
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(root).env_remove(JOURNAL_ENV);
@@ -167,9 +167,8 @@ fn a_cli_front_door_journals_its_fallbacks_without_changing_anything_it_prints()
     }
     let root = repo("cli", "ts", "cli");
     record(&root, &["node", "tcli.js"], false);
-    // L'original, lui, ne doit jamais voir la variable du journal: s'il la voyait, il l'écrirait
-    // dans le même fichier. On le lui fait dire après l'enregistrement, sans changer ce qu'il
-    // répond.
+    // The original must never see the journal variable: if it did, it would write to the same
+    // file. It is made to say so after the recording, without changing what it answers.
     let leak = root.join("env-leak.txt");
     let mut tcli = read(&root.join("tcli.js"));
     tcli.push_str(&format!(
@@ -181,7 +180,7 @@ fn a_cli_front_door_journals_its_fallbacks_without_changing_anything_it_prints()
     let out = root.join("out");
     std::fs::create_dir_all(&out).unwrap();
 
-    // Des arguments qui demandent de l'échappement: guillemets, antislash, non-ASCII, vide.
+    // Arguments that need escaping: quotes, backslash, non-ASCII, empty.
     let tricky: &[&str] = &[
         "upper",
         "say \"hi\"",
@@ -194,8 +193,8 @@ fn a_cli_front_door_journals_its_fallbacks_without_changing_anything_it_prints()
         tricky.to_vec(),
         vec!["len", "héllo"],
         vec!["div", "7", "2"],
-        vec!["div", "1", "0"], // l'original sort avec 2
-        vec!["div", "x", "y"], // l'original sort avec 2
+        vec!["div", "1", "0"], // the original exits with 2
+        vec!["div", "x", "y"], // the original exits with 2
     ];
 
     let journal = out.join("journal.jsonl");
@@ -220,14 +219,14 @@ fn a_cli_front_door_journals_its_fallbacks_without_changing_anything_it_prints()
             );
         }
     }
-    // Ni dossier créé, ni fichier à la place de la variable vide.
+    // Neither a folder created, nor a file in place of the empty variable.
     assert!(!out.join("no-such-folder").exists());
     assert!(
         !leak.exists(),
         "the original was started with the journal variable set"
     );
 
-    // Un journal avec une ligne par repli, dans l'ordre, qui garde les arguments tels quels.
+    // A journal with one line per fallback, in order, that keeps the arguments as they are.
     let text = read(&journal);
     let lines = json_lines(&text);
     assert_eq!(lines.len(), cases.len(), "{text}");
@@ -245,20 +244,21 @@ fn a_cli_front_door_journals_its_fallbacks_without_changing_anything_it_prints()
         .map(|l| l["status"].as_i64().unwrap())
         .collect();
     assert_eq!(statuses, [0, 0, 0, 2, 2], "{text}");
-    // La première ligne telle que le spec la donne, octet pour octet.
+    // The first line as the spec gives it, byte for byte.
     assert_eq!(
         text.lines().next().unwrap(),
         "{\"v\":1,\"kind\":\"cli\",\"args\":[\"upper\",\"say \\\"hi\\\"\",\"back\\\\slash\",\"é 日本\",\"\",\"tab\\u0009here\"],\"status\":0}"
     );
 
-    // Le lecteur strict la relit sans faute: tout est compté, rien n'est refusé à tort.
+    // The strict reader reads it back without fault: everything is counted, nothing is refused by
+    // mistake.
     let report = fallbacks_json(&root, &journal);
     assert_eq!(report["lines"], 5, "{report}");
     assert_eq!(report["distinct"], 5, "{report}");
     assert_eq!(report["refused"], 2, "{report}");
     assert_eq!(report["kind"], "cli");
 
-    // Le même repli deux fois: deux lignes dans le journal, une entrée distincte à la lecture.
+    // The same fallback twice: two lines in the journal, one distinct entry on reading.
     let again = out.join("again.jsonl");
     for _ in 0..2 {
         door(&exe, &root, &["len", "abc"], Some(&again));
@@ -294,7 +294,7 @@ fn a_journal_that_reached_a_mebibyte_gets_nothing_more_and_the_front_door_still_
         text,
         "a journal at its bound is not added to"
     );
-    // Juste en dessous de la borne, la ligne s'ajoute.
+    // Just below the limit, the line is appended.
     let almost = root.join("almost.jsonl");
     std::fs::write(&almost, &text[..text.len() - 4 * line.len()]).unwrap();
     let before = std::fs::metadata(&almost).unwrap().len();
@@ -303,8 +303,8 @@ fn a_journal_that_reached_a_mebibyte_gets_nothing_more_and_the_front_door_still_
     assert!(std::fs::metadata(&almost).unwrap().len() > before);
 }
 
-/// Un front door HTTP lancé par le test lui-même sur un port libre, avec la variable du journal qu'on
-/// lui donne: `app replay` la retire du front door qu'il lance, donc ne peut pas servir ici.
+/// An HTTP front door started by the test itself on a free port, with the journal variable it is
+/// given: `app replay` removes it from the front door it starts, so it cannot be used here.
 struct HttpDoor {
     child: std::process::Child,
     port: u16,
@@ -347,7 +347,7 @@ fn start_http(exe: &Path, root: &Path, journal: Option<&Path>) -> HttpDoor {
     door
 }
 
-/// Une requête HTTP/1.1 brute (`Connection: close`): le statut et ce qui suit les en-têtes.
+/// A raw HTTP/1.1 request (`Connection: close`): the status and what follows the headers.
 fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
@@ -374,7 +374,7 @@ fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
     (status, body)
 }
 
-/// Ajoute à l'original HTTP de quoi dire s'il a vu la variable du journal.
+/// Adds to the HTTP original a way to say whether it saw the journal variable.
 fn probe_http_original(root: &Path) -> PathBuf {
     let leak = root.join("env-leak.txt");
     let mut server = read(&root.join("server.js"));
@@ -393,9 +393,9 @@ fn an_http_front_door_journals_the_request_and_its_status_and_never_a_header_or_
     }
     let root = repo("http", "ts", "http");
     record(&root, &["node", "server.js"], true);
-    // L'original, lui, ne doit jamais voir la variable: s'il la voyait (un front door lancé comme
-    // original, un outil qui journalise aussi), il écrirait dans le même fichier. On le lui fait
-    // dire après l'enregistrement, sans changer ce qu'il répond.
+    // The original must never see the variable: if it did (a front door run as the original, a
+    // tool that journals too), it would write to the same file. It is made to say so after the
+    // recording, without changing what it answers.
     let leak = probe_http_original(&root);
     let exe = build_door(&root);
     let journal = root.join("http-journal.jsonl");
@@ -415,7 +415,7 @@ fn an_http_front_door_journals_the_request_and_its_status_and_never_a_header_or_
     };
     let plain = drive(None);
     let journaled = drive(Some(&journal));
-    // Un dossier à la place du journal: rien n'est écrit, rien ne change.
+    // A folder in place of the journal: nothing is written, nothing changes.
     let in_folder = drive(Some(&root));
     assert_eq!(journaled, plain, "a journal changes what the client gets");
     assert_eq!(
@@ -431,7 +431,8 @@ fn an_http_front_door_journals_the_request_and_its_status_and_never_a_header_or_
         !leak.exists(),
         "the original was started with the journal variable set"
     );
-    // Les lignes sont écrites avant la réponse: elles sont là dès que le client a reçu la sienne.
+    // The lines are written before the answer: they are there as soon as the client has received
+    // its own.
     let text = read(&journal);
     let lines = json_lines(&text);
     assert_eq!(lines.len(), script.len(), "{text}");
@@ -465,7 +466,7 @@ fn an_http_front_door_journals_the_request_and_its_status_and_never_a_header_or_
         "{text}"
     );
 
-    // Le lecteur strict relit le journal; ce que l'original a refusé est compté à part.
+    // The strict reader reads the journal back; what the original refused is counted apart.
     let report = fallbacks_json(&root, &journal);
     assert_eq!(report["kind"], "http");
     assert_eq!(report["lines"].as_u64(), Some(4), "{report}");
@@ -494,8 +495,8 @@ fn app_replay_does_not_hand_the_journal_variable_to_the_cli_front_door_it_launch
     replay_with_journal_variable(&root, &exe);
 }
 
-/// `app replay --build` avec la variable du journal exportée: rien de ce que le front door replie
-/// sur l'original pendant la relecture ne doit entrer dans le journal de celui qui relit.
+/// `app replay --build` with the journal variable exported: nothing the front door falls back on
+/// the original for during the replay may enter the journal of the one who replays.
 fn replay_with_journal_variable(root: &Path, exe: &Path) {
     let journal = root.join("replay-journal.jsonl");
     let o = Command::new(CLI)
@@ -523,8 +524,8 @@ fn replay_with_journal_variable(root: &Path, exe: &Path) {
     );
 }
 
-/// Le front door lancé avec une limite de temps: un journal qui le ferait attendre (un tube sans
-/// lecteur) fait échouer le test au lieu de le bloquer.
+/// The front door run with a time limit: a journal that would make it wait (a pipe with no reader)
+/// fails the test instead of blocking it.
 #[cfg(unix)]
 fn door_within(exe: &Path, root: &Path, args: &[&str], journal: &Path, limit: Duration) -> Ran {
     let mut child = Command::new(exe)
@@ -562,7 +563,7 @@ fn a_journal_that_is_a_pipe_is_never_opened_so_the_front_door_never_waits_for_it
     let root = repo("cli", "ts", "cli-fifo");
     record(&root, &["node", "tcli.js"], false);
     let exe = build_door(&root);
-    // Un tube nommé que personne ne lit: l'ouvrir en écriture bloquerait pour toujours.
+    // A named pipe that nobody reads: opening it for writing would block forever.
     let fifo = root.join("journal.fifo");
     assert!(
         Command::new("mkfifo")
@@ -592,7 +593,7 @@ fn a_journal_that_is_the_stream_the_front_door_prints_on_gets_nothing_added() {
     record(&root, &["node", "tcli.js"], false);
     let exe = build_door(&root);
 
-    // `/dev/stdout` et `/dev/stderr`: ici des tubes, donc pas des fichiers ordinaires.
+    // `/dev/stdout` and `/dev/stderr`: pipes here, so not regular files.
     for (path, args) in [
         ("/dev/stdout", &["len", "abc"][..]),
         ("/dev/stderr", &["div", "1", "0"][..]),
@@ -602,8 +603,8 @@ fn a_journal_that_is_the_stream_the_front_door_prints_on_gets_nothing_added() {
         same(&plain, &through, &format!("{path} as the journal"));
     }
 
-    // La sortie redirigée vers un fichier ordinaire, qui est aussi le journal: ouvert pour y
-    // ajouter, c'est le même fichier que la sortie; rien ne doit s'y ajouter.
+    // The output redirected to a regular file, which is also the journal: opened for appending,
+    // it is the same file as the output; nothing may be appended to it.
     let captured = root.join("captured.txt");
     for (to_stderr, args) in [(false, &["len", "abc"][..]), (true, &["div", "1", "0"][..])] {
         let plain = door(&exe, &root, args, None);
@@ -742,12 +743,13 @@ fn glue_that_hands_a_case_back_after_reading_stdin_journals_its_length_and_diges
     };
     let journal = root.join("stdin-journal.jsonl");
 
-    // Rust a répondu: rien n'est journalisé.
+    // Rust answered: nothing is journaled.
     let answered = run(b"one two  three\n", Some(&journal));
     assert_eq!(String::from_utf8_lossy(&answered.stdout), "3\n");
     assert!(!journal.exists(), "an answer from Rust is not a fallback");
 
-    // L'unité rend le cas: l'original le sert, et la ligne porte la longueur et l'empreinte du stdin.
+    // The unit hands the case back: the original serves it, and the line carries the length and
+    // the digest of the stdin.
     let input = b"#original two three\n";
     let plain = run(input, None);
     let handed = run(input, Some(&journal));
@@ -765,8 +767,8 @@ fn glue_that_hands_a_case_back_after_reading_stdin_journals_its_length_and_diges
         "the content is never written: {text}"
     );
 
-    // Le lecteur strict la relit, avec le stdin: sans cas enregistré qui a ce stdin, l'entrée n'est
-    // pas enregistrée.
+    // The strict reader reads it back, with the stdin: without a recorded case that has this
+    // stdin, the entry is not recorded.
     let report = fallbacks_json(&root, &journal);
     assert_eq!(
         (report["lines"].as_u64(), report["recorded"].as_u64()),

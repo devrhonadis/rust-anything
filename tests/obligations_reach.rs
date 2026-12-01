@@ -87,7 +87,7 @@ fn a_config_file_a_read_file_imports_is_read_whole_and_one_nothing_imports_for_i
     assert_eq!(ids(&ledger, Family::Env), ["env:DB_URL", "env:UNUSED_URL"]);
     let exports = ids(&ledger, Family::Export);
     assert!(exports.contains(&"export:src/database.config.ts#url"));
-    // Rien n'importe `unused.config.ts`: ce qu'il exporte n'est pas une obligation.
+    // Nothing imports `unused.config.ts`: what it exports is not an obligation.
     assert!(
         !exports.iter().any(|id| id.contains("unused.config.ts")),
         "{exports:?}"

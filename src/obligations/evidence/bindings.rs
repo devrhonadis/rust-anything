@@ -1,5 +1,5 @@
-//! Les liaisons déclarées: `rust/obligations-bindings.toml`, où une personne attache à une
-//! obligation les cas qui l'exercent quand aucune règle automatique ne sait le lire.
+//! The declared bindings: `rust/obligations-bindings.toml`, where a person attaches to an
+//! obligation the cases that exercise it when no automatic rule can read the link.
 //!
 //! ```toml
 //! [[bind]]
@@ -8,8 +8,8 @@
 //! reason = "the port is read from a config file the rules do not follow"
 //! ```
 //!
-//! Le fichier est lu strictement, toutes les fautes d'un coup: une liaison fausse ferait passer
-//! une obligation pour couverte.
+//! The file is read strictly, and every fault is reported at once: a wrong binding would make an
+//! obligation look covered.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -22,8 +22,8 @@ use super::sources::{Opened, open};
 
 const KEYS: [&str; 3] = ["obligation", "cases", "reason"];
 
-/// Les cas déclarés par obligation. Un fichier absent ne déclare rien; un fichier faux est une
-/// erreur qui les liste toutes.
+/// The cases declared per obligation. A missing file declares nothing; a faulty file is an
+/// error that lists every fault.
 pub(super) fn read(
     root: &Path,
     ids: &BTreeSet<&str>,

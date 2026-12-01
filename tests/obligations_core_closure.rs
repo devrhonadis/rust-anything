@@ -1,5 +1,6 @@
-//! Les imports que la fermeture du registre suit ou dont elle fait un site: alias de `tsconfig`,
-//! paquets déclarés, modules d'un autre paquet Python du dépôt; et la règle `recognised`.
+//! The imports that the registry's closure follows or turns into a site: `tsconfig` aliases,
+//! declared packages, modules of another Python package of the repository; and the `recognised`
+//! rule.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use rust_anything::obligations::{
     surface::{Surface, UnresolvedInFile},
 };
 
-/// Un dépôt jetable qui contient `files`, supprimé à la fin du test.
+/// A throwaway repository that holds `files`, removed at the end of the test.
 struct Repo(PathBuf);
 
 impl Repo {
@@ -50,7 +51,7 @@ fn family(ledger: &Ledger, family: Family) -> &obligations::FamilyReport {
     ledger.families.iter().find(|f| f.family == family).unwrap()
 }
 
-/// Les raisons distinctes (un site qui cache toutes les familles s'y écrit six fois).
+/// The distinct reasons (a site that hides every family is written there six times).
 fn not_followed(ledger: &Ledger) -> Vec<&str> {
     let reasons: std::collections::BTreeSet<&str> = ledger
         .unresolved
@@ -109,12 +110,12 @@ fn a_config_file_nothing_imports_is_read_for_its_surface_only() {
         ],
     );
     let ledger = repo.ledger();
-    // L'environnement que la configuration lit est nommé, et le fichier qu'elle charge est lu.
+    // The environment that the configuration reads is named, and the file it loads is read.
     assert_eq!(
         ids(&ledger, Family::Env),
         ["env:BASE_PATH", "env:HELPER_FLAG"]
     );
-    // Le nom calculé reste un site, sur le fichier de configuration.
+    // The computed name stays a site, on the configuration file.
     assert!(
         ledger
             .unresolved
@@ -124,7 +125,7 @@ fn a_config_file_nothing_imports_is_read_for_its_surface_only() {
         ledger.unresolved
     );
     assert!(family(&ledger, Family::Env).completeness.is_open());
-    // Ce que la configuration exporte ou lève n'est pas une fonction de l'application.
+    // What the configuration exports or raises is not a function of the application.
     for family in [Family::Export, Family::ErrorPath] {
         assert!(
             !ids(&ledger, family)
@@ -286,8 +287,8 @@ fn a_python_module_of_another_package_of_the_repository_is_read() {
     );
 }
 
-/// Un détecteur factice: `a.ts` fait reconnaître un parseur sans rien déclarer; `b.ts`, s'il
-/// existe, a un site de commande qu'il ne peut pas énumérer.
+/// A fake detector: `a.ts` makes a parser recognised without declaring anything; `b.ts`, if it
+/// exists, has a command site that it cannot enumerate.
 fn fake(path: &str, _text: &str) -> Surface {
     let mut surface = Surface::default();
     if path.ends_with("a.ts") {
@@ -335,14 +336,14 @@ fn a_recognised_parser_proves_nothing_while_another_file_has_a_command_site() {
         command.reason.as_deref().unwrap().contains("src/b.ts:1"),
         "{command:?}"
     );
-    // Les autres familles ne sont pas touchées par un site de commande.
+    // The other families are not touched by a command site.
     assert_ne!(
         family(&ledger, Family::Env).completeness,
         Completeness::Unknown
     );
 }
 
-/// Toutes les familles sont ouvertes: `partial` ou `unknown`.
+/// Every family is open: `partial` or `unknown`.
 fn all_open(ledger: &Ledger) {
     for f in Family::ALL {
         let c = family(ledger, f).completeness;
@@ -354,7 +355,7 @@ fn all_open(ledger: &Ledger) {
     }
 }
 
-/// Les raisons des sites qui touchent toutes les familles, sans doublon.
+/// The reasons of the sites that touch every family, without duplicates.
 fn reasons(ledger: &Ledger) -> Vec<&str> {
     let all: std::collections::BTreeSet<&str> = ledger
         .unresolved
@@ -380,8 +381,8 @@ fn a_require_of_a_computed_name_is_a_site_even_when_it_is_not_relative() {
     let ledger = repo.ledger();
     all_open(&ledger);
     let found = reasons(&ledger);
-    // Le gabarit sans substitution (`plugin`) est aussi un nom de paquet pour le détecteur, qui
-    // ne sait pas le classer: un second site sur la même ligne.
+    // The template without substitution (`plugin`) is also a package name for the detector, which
+    // cannot classify it: a second site on the same line.
     assert_eq!(
         found,
         [
@@ -454,8 +455,8 @@ fn a_python_module_loaded_by_name_is_a_site() {
         .filter(|u| u.family == Family::Env)
         .map(|u| (u.site.as_str(), u.reason.as_str()))
         .collect();
-    // Le détecteur Python signale les mêmes lignes avec ses propres mots (nom calculé, paquet
-    // `plugins` inconnu): deux sites de trop sur une ligne valent mieux qu'un silence.
+    // The Python detector reports the same lines in its own words (computed name, unknown
+    // `plugins` package): two extra sites on one line are better than silence.
     for want in [
         (
             "main.py:4",
@@ -505,7 +506,7 @@ fn python_starred_targets_and_decorated_nested_classes_are_exports() {
 #[test]
 fn a_relative_python_import_no_file_backs_is_a_site_unless_it_is_a_namespace_folder() {
     const PYPROJECT: &str = "[project]\nname = \"t\"\nversion = \"1.0.0\"\n";
-    // `pkg/_speed` n'a pas de `.py`: seul un module compilé le porte.
+    // `pkg/_speed` has no `.py`: only a compiled module carries it.
     let repo = Repo::new(
         "py-relative-missing",
         &[
@@ -530,7 +531,7 @@ fn a_relative_python_import_no_file_backs_is_a_site_unless_it_is_a_namespace_fol
         assert!(report.completeness.is_open(), "{:?}", report.family);
     }
 
-    // Un dossier sans `__init__.py` est un paquet d'espace de noms: ses modules sont lus.
+    // A folder without `__init__.py` is a namespace package: its modules are read.
     let repo = Repo::new(
         "py-relative-namespace",
         &[

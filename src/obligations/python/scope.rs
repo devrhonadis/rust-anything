@@ -1,9 +1,9 @@
-//! Les portées Python: un nom se lit dans la fonction qui le lie, puis dans les fonctions qui
-//! l'englobent, puis dans le module (`global` et `nonlocal` compris). Les variables suivies sont
-//! rangées sous leur portée, si bien que deux fonctions qui réutilisent un nom ne se masquent pas.
+//! Python scopes: a name is looked up in the function that binds it, then in the functions that
+//! enclose it, then in the module (`global` and `nonlocal` included). Tracked variables are
+//! filed under their scope, so two functions that reuse a name do not hide each other.
 //!
-//! Tout est lu en un seul parcours, sans récursion; une référence se résout ensuite par des
-//! recherches dans des tables, sans remonter l'arbre.
+//! Everything is read in a single walk, without recursion; a reference is then resolved by
+//! table lookups, without climbing the tree.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,11 +12,11 @@ use tree_sitter::Node;
 use super::ast::parameter_names;
 use crate::lang::syntax::{named_children, text};
 
-/// Combien de portées englobantes on traverse au plus pour résoudre un nom.
+/// How many enclosing scopes are crossed, at most, to resolve a name.
 const NESTING: usize = 256;
 
-/// Ce qui s'exécute peut-être zéro ou plusieurs fois: l'ordre d'un appel par rapport aux autres
-/// n'y est pas prouvé.
+/// What may run zero or several times: the order of a call relative to the others is not proven
+/// there.
 const BRANCHES: &[&str] = &[
     "if_statement",
     "for_statement",
@@ -35,15 +35,15 @@ const BRANCHES: &[&str] = &[
 struct Scope {
     parent: Option<usize>,
     class: bool,
-    /// Les noms liés ici par une affectation, un paramètre, une définition ou une boucle.
+    /// The names bound here by an assignment, a parameter, a definition or a loop.
     bound: HashSet<String>,
-    /// Les noms liés ici par un `import`.
+    /// The names bound here by an `import`.
     imported: HashSet<String>,
     globals: HashSet<String>,
     nonlocals: HashSet<String>,
 }
 
-/// Où un appel s'exécute: sa portée, sa position, et s'il est dans une branche ou une boucle.
+/// Where a call runs: its scope, its position, and whether it is in a branch or a loop.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pos {
     pub(super) scope: usize,
@@ -52,7 +52,7 @@ pub(super) struct Pos {
     pub(super) line: u32,
 }
 
-/// L'ordre de deux appels, quand le source le prouve.
+/// The order of two calls, when the source proves it.
 #[derive(PartialEq, Eq)]
 pub(super) enum Order {
     Before,
@@ -64,17 +64,17 @@ pub(super) enum Order {
 pub(super) struct Scopes {
     root: usize,
     scopes: HashMap<usize, Scope>,
-    /// La portée de chaque identifiant du fichier.
+    /// The scope of each identifier of the file.
     of: HashMap<usize, usize>,
-    /// La portée de chaque appel, et s'il est dans une branche.
+    /// The scope of each call, and whether it is in a branch.
     calls: HashMap<usize, (usize, bool)>,
-    /// Les noms liés (hors import) dans une fonction ou une classe: les seuls qui peuvent masquer
-    /// un nom du module.
+    /// The names bound (other than by import) in a function or a class: the only ones that can
+    /// hide a module name.
     local_names: HashSet<String>,
-    /// `exec`, `globals()[...] = `...: des noms liés à l'exécution, ligne du premier.
+    /// `exec`, `globals()[...] = `...: names bound at run time, line of the first.
     pub(super) dynamic: Option<u32>,
-    /// Le début du premier appel du module qui peut exécuter une fonction du fichier pendant le
-    /// chargement (`main()`, `register(handler)`): avant lui, le code du module s'exécute seul.
+    /// The start of the first module call that can run a function of the file during loading
+    /// (`main()`, `register(handler)`): before it, the module code runs alone.
     first_load_call: Option<usize>,
 }
 
@@ -86,7 +86,7 @@ impl Scopes {
         };
         out.scopes.insert(root.id(), Scope::default());
         let mut cursor = root.walk();
-        // (nœud, portée, dans une branche)
+        // (node, scope, in a branch)
         let mut stack: Vec<(Node, usize, bool)> = vec![(root, root.id(), false)];
         let mut load_calls = Vec::new();
         let mut defs = HashSet::new();
@@ -169,7 +169,7 @@ impl Scopes {
             }
             let children: Vec<Node> = node.children(&mut cursor).collect();
             stack.extend(children.into_iter().rev().map(|c| {
-                // Le nom d'une définition est lié dans la portée qui l'englobe.
+                // The name of a definition is bound in the scope that encloses it.
                 if Some(c.id()) == outer_name {
                     (c, scope, branch)
                 } else {
@@ -185,10 +185,9 @@ impl Scopes {
         out
     }
 
-    /// `added` s'exécute-t-il avant `created`? Prouvé dans une même portée hors de toute branche
-    /// ou boucle, et pour du code du module hors branche qui précède tout appel capable
-    /// d'exécuter une fonction du fichier pendant le chargement: une fonction ne s'exécute
-    /// alors qu'après lui.
+    /// Does `added` run before `created`? Proven within one scope outside any branch or loop,
+    /// and for module code outside a branch that precedes every call able to run a function of
+    /// the file during loading: a function then runs only after it.
     pub(super) fn order(&self, added: &Pos, created: &Pos) -> Order {
         if added.branch || (created.branch && added.scope == created.scope) {
             return Order::Unknown;
@@ -201,7 +200,7 @@ impl Scopes {
             };
         }
         let early = self.first_load_call.is_none_or(|first| added.byte < first);
-        // Le corps d'une classe s'exécute au chargement, à sa place: seule une fonction attend.
+        // A class body runs at load time, in place: only a function waits.
         let deferred = self.scopes.get(&created.scope).is_some_and(|s| !s.class);
         if added.scope == self.root && early && deferred {
             Order::Before
@@ -219,7 +218,7 @@ impl Scopes {
         }
     }
 
-    /// Les noms qu'une cible d'affectation lie: `a`, `a, b`, `[a, *b]`; pas `x.y` ni `x[0]`.
+    /// The names that an assignment target binds: `a`, `a, b`, `[a, *b]`; not `x.y` or `x[0]`.
     fn bind_targets(&mut self, scope: usize, target: Node, source: &str) {
         let mut stack = vec![target];
         while let Some(node) = stack.pop() {
@@ -240,8 +239,8 @@ impl Scopes {
         }
     }
 
-    /// `exec(...)`, `globals()[...] = ...`, `setattr(module, ...)`: un nom peut y être lié sans
-    /// que le source le montre.
+    /// `exec(...)`, `globals()[...] = ...`, `setattr(module, ...)`: a name can be bound there
+    /// without the source showing it.
     fn dynamic_call(&mut self, call: Node, source: &str) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -264,8 +263,8 @@ impl Scopes {
         }
     }
 
-    /// La portée qui lie `name` vue depuis `scope`: la portée elle-même, une fonction
-    /// englobante (pas une classe), ou le module.
+    /// The scope that binds `name` seen from `scope`: the scope itself, an enclosing function
+    /// (not a class), or the module.
     fn resolve(&self, scope: usize, name: &str) -> usize {
         let mut current = scope;
         let mut first = true;
@@ -295,14 +294,14 @@ impl Scopes {
         self.root
     }
 
-    /// La portée où l'identifiant `node` est lié; `None` pour le module.
+    /// The scope where the identifier `node` is bound; `None` for the module.
     pub(super) fn binding(&self, node: Node, source: &str) -> Option<usize> {
         let scope = *self.of.get(&node.id())?;
         let resolved = self.resolve(scope, text(node, source));
         (resolved != self.root).then_some(resolved)
     }
 
-    /// Un nom du module (un import) masqué à cet endroit par un nom local du même nom.
+    /// A module name (an import) hidden at this place by a local name of the same name.
     pub(super) fn shadows_import(&self, node: Node, source: &str) -> bool {
         let name = text(node, source);
         if !self.local_names.contains(name) {
@@ -315,7 +314,7 @@ impl Scopes {
         })
     }
 
-    /// Où l'appel s'exécute.
+    /// Where the call runs.
     pub(super) fn position(&self, call: Node) -> Pos {
         let (scope, branch) = self
             .calls
@@ -331,8 +330,8 @@ impl Scopes {
     }
 }
 
-/// Un appel qui peut exécuter une fonction du fichier: il appelle une fonction ou une classe du
-/// fichier, ou lui en passe une (ou une lambda).
+/// A call that can run a function of the file: it calls a function or a class of the file, or
+/// passes it one (or a lambda).
 fn runs_file_code(call: Node, defs: &HashSet<String>, source: &str) -> bool {
     let local = |node: Node| {
         node.kind() == "lambda"
@@ -350,7 +349,7 @@ fn runs_file_code(call: Node, defs: &HashSet<String>, source: &str) -> bool {
     })
 }
 
-/// L'identifiant de tête d'une chaîne `a.b.c`.
+/// The head identifier of a chain `a.b.c`.
 pub(super) fn base_identifier(node: Node) -> Option<Node> {
     let mut current = node;
     for _ in 0..super::ast::MAX_DEPTH {

@@ -1,18 +1,18 @@
-//! Les fuites des objets suivis, lues après la visite principale (quand on connaît tous les
-//! alias et toutes les variables qui portent un analyseur).
+//! The leaks of the tracked objects, read after the main visit (once all the aliases and all
+//! the variables that hold a parser are known).
 //!
-//! La règle est inversée: on ne cherche pas les mauvaises formes, on énumère les formes qui
-//! consomment un objet suivi (accès à un membre, alias déclaré, test, `addCommand`...). Toute
-//! autre référence est une fuite: la valeur est exportée, passée à une fonction, rendue,
-//! stockée dans une propriété, étalée... et ce qu'on en lira ailleurs ne se voit pas ici.
+//! The rule is inverted: the bad forms are not searched for, the forms that consume a tracked
+//! object are enumerated (member access, declared alias, test, `addCommand`...). Any other
+//! reference is a leak: the value is exported, passed to a function, returned, stored in a
+//! property, spread... and what is read from it elsewhere is not seen here.
 //!
-//! - `process` (et ses alias): un site Env, Command et Flag (l'environnement et `argv` partent
-//!   avec lui).
-//! - l'objet analyseur de commander ou de yargs: un site Command et Flag, car l'endroit où ses
-//!   commandes et ses drapeaux s'attachent se décide ailleurs.
-//! - un alias de l'environnement exporté (`export const env = process.env`, `export { e }`): un
-//!   site Env. Ses autres usages sont déjà lus par la visite principale.
-//! - `env` ou `argv` réexportés du module `process`.
+//! - `process` (and its aliases): an Env, Command and Flag site (the environment and `argv`
+//!   leave with it).
+//! - the parser object of commander or yargs: a Command and Flag site, because where its
+//!   commands and flags attach is decided elsewhere.
+//! - an exported alias of the environment (`export const env = process.env`, `export { e }`): an
+//!   Env site. Its other uses are already read by the main visit.
+//! - `env` or `argv` re-exported from the `process` module.
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
@@ -34,14 +34,14 @@ const PARSER_LEAK: &str = "the parser object leaves this file (exported, passed 
 const ENV_EXPORTED: &str = "the environment object is exported, so the variables read through it elsewhere cannot be listed";
 const ARGV_EXPORTED: &str = "process.argv is exported";
 
-/// Ce qu'on suit: les formes qui le consomment ne sont pas les mêmes.
+/// What is tracked: the forms that consume it are not the same.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tracked {
     Process,
     Parser,
 }
 
-/// Lit les fuites du fichier et les ajoute aux sites du collecteur.
+/// Reads the file's leaks and adds them to the collector's sites.
 pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
     let mut finder = Finder {
         c: collector,
@@ -52,7 +52,7 @@ pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
 
 struct Finder<'a, 'c> {
     c: &'c mut Collector,
-    /// Les nœuds ouverts, du programme au parent du nœud courant.
+    /// The open nodes, from the program to the parent of the current node.
     parents: Vec<AstKind<'a>>,
 }
 
@@ -66,7 +66,7 @@ impl<'a> Visit<'a> for Finder<'a, '_> {
         self.parents.pop();
     }
 
-    // Les positions de type ne portent aucune valeur.
+    // Type positions hold no value.
     fn visit_ts_type_annotation(&mut self, _it: &TSTypeAnnotation<'a>) {}
 
     fn visit_ts_type_query(&mut self, _it: &TSTypeQuery<'a>) {}
@@ -78,18 +78,18 @@ impl<'a> Visit<'a> for Finder<'a, '_> {
     fn visit_ts_type_parameter_instantiation(&mut self, _it: &TSTypeParameterInstantiation<'a>) {}
 }
 
-/// `globalThis.process`, `global.process` (aussi par `["process"]`).
+/// `globalThis.process`, `global.process` (also through `["process"]`).
 fn is_global_process(object: &oxc_ast::ast::Expression<'_>, property: Option<&str>) -> bool {
     property == Some("process") && matches!(ident(object), Some("globalThis" | "global"))
 }
 
-/// `require("process")` ou `require("node:process")`.
+/// `require("process")` or `require("node:process")`.
 fn is_require_process(call: &CallExpression<'_>) -> bool {
     call.common_js_require()
         .is_some_and(|s| package_of(&s.value.display().to_string()) == "process")
 }
 
-/// Le spécificateur `"process"` ou `"node:process"`.
+/// The specifier `"process"` or `"node:process"`.
 fn is_process_specifier(source: &oxc_ast::ast::Expression<'_>) -> bool {
     super::syntax::text(source).is_some_and(|s| package_of(&s) == "process")
 }
@@ -112,8 +112,8 @@ impl<'a> Finder<'a, '_> {
                     self.parser_use(new.span);
                 }
             }
-            // `await import("process")` se lit comme `process`; la promesse elle-même
-            // (`import("process").then(...)`) part sans qu'on voie ce qu'on en lit.
+            // `await import("process")` reads as `process`; the promise itself
+            // (`import("process").then(...)`) leaves without seeing what is read from it.
             AstKind::ImportExpression(import) if is_process_specifier(&import.source) => {
                 if self.awaited() {
                     self.process_use(import.span);
@@ -130,8 +130,8 @@ impl<'a> Finder<'a, '_> {
 
     fn identifier(&mut self, id: &IdentifierReference<'_>) {
         let name = id.name.as_str();
-        // `process` lié dans le fichier sans venir du module (`const process = spawn(...)`)
-        // n'est pas l'objet global.
+        // A `process` bound in the file without coming from the module
+        // (`const process = spawn(...)`) is not the global object.
         let process = self.c.process_names.contains(name)
             || (name == "process" && !self.c.bindings.is_bound(name));
         if process {
@@ -163,7 +163,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    /// Le nœud courant est-il attendu (`await x`, à travers des parenthèses)?
+    /// Is the current node awaited (`await x`, through parentheses)?
     fn awaited(&self) -> bool {
         self.parents
             .iter()
@@ -190,7 +190,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    /// `export const env = process.env`: l'alias part du fichier.
+    /// `export const env = process.env`: the alias leaves the file.
     fn declarator(&mut self, d: &VariableDeclarator<'_>) {
         let index = self.parents.len();
         let exported = self.exported(index);
@@ -220,7 +220,7 @@ impl<'a> Finder<'a, '_> {
                     self.c.argv_sites.push((line, ARGV_EXPORTED));
                 }
                 "default" => self.c.process_leak(specifier.span),
-                // Les autres membres de `process` (`cwd`, `platform`...) ne portent pas la surface.
+                // The other members of `process` (`cwd`, `platform`...) do not carry the surface.
                 _ => {}
             }
         }
@@ -233,8 +233,8 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    /// Le déclarateur ouvert à `index` dans `parents` (ou le nœud courant si `index` est la
-    /// longueur) fait-il partie d'un `export const ...`?
+    /// Is the declarator open at `index` in `parents` (or the current node if `index` is the
+    /// length) part of an `export const ...`?
     fn exported(&self, index: usize) -> bool {
         index >= 2
             && matches!(
@@ -247,8 +247,8 @@ impl<'a> Finder<'a, '_> {
             )
     }
 
-    /// La valeur à `span` est-elle consommée par une forme reconnue? On remonte les parents à
-    /// travers parenthèses, assertions de type, `await` et `?.`, jusqu'au premier qui décide.
+    /// Is the value at `span` consumed by a recognized form? Go up the parents through
+    /// parentheses, type assertions, `await` and `?.`, up to the first that decides.
     fn consumed(&self, span: Span, tracked: Tracked) -> bool {
         let mut child = span;
         for (index, parent) in self.parents.iter().enumerate().rev().take(MAX_DEPTH) {
@@ -264,7 +264,7 @@ impl<'a> Finder<'a, '_> {
                 AstKind::StaticMemberExpression(m) => return m.object.span() == child,
                 AstKind::PrivateFieldExpression(m) => return m.object.span() == child,
                 AstKind::ComputedMemberExpression(m) => {
-                    // `process[nom]` peut lire `env` ou `argv`.
+                    // `process[name]` can read `env` or `argv`.
                     return m.object.span() == child
                         && (tracked == Tracked::Parser || m.static_property_name().is_some());
                 }
@@ -285,7 +285,7 @@ impl<'a> Finder<'a, '_> {
                     return a.right.span() != child
                         || matches!(a.left, AssignmentTarget::AssignmentTargetIdentifier(_));
                 }
-                // Tests et comparaisons: `typeof process`, `!process`, `process === undefined`.
+                // Tests and comparisons: `typeof process`, `!process`, `process === undefined`.
                 AstKind::UnaryExpression(_)
                 | AstKind::BinaryExpression(_)
                 | AstKind::IfStatement(_)
@@ -298,8 +298,8 @@ impl<'a> Finder<'a, '_> {
                 AstKind::SequenceExpression(s) => {
                     return s.expressions.last().is_some_and(|e| e.span() != child);
                 }
-                // Une valeur jetée. Le corps sans accolades d'une fonction fléchée
-                // (`() => valeur`) a pour parent la fonction elle-même: il rend la valeur.
+                // A discarded value. The brace-less body of an arrow function
+                // (`() => value`) has the function itself as its parent: it returns the value.
                 AstKind::ExpressionStatement(_) => return true,
                 _ => return false,
             }

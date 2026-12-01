@@ -1,7 +1,7 @@
-//! Les paquets importés qu'aucun détecteur ne lit et qu'on ne sait pas inertes: chacun peut
-//! déclarer des commandes, des drapeaux, des routes ou lire l'environnement à la place de l'app
-//! (`@fastify/env`, `routing-controllers`, `cleye`...). Le noyau en fait un site dans chaque
-//! famille, et retire ceux qui se résolvent dans le dépôt.
+//! The imported packages that no detector reads and that are not known to be inert: each can
+//! declare commands, flags, routes or read the environment in place of the app
+//! (`@fastify/env`, `routing-controllers`, `cleye`...). The core makes a site of each in every
+//! family, and removes those that resolve inside the repository.
 
 use std::collections::HashSet;
 
@@ -10,8 +10,8 @@ use super::{
     UNSUPPORTED_PARSERS,
 };
 
-/// Les modules intégrés de Node (aussi écrits `node:x`): ni dépendance, ni surface cachée.
-/// `process` est lu par le détecteur d'environnement et d'arguments.
+/// Node's built-in modules (also written `node:x`): neither a dependency nor a hidden surface.
+/// `process` is read by the environment and argument detector.
 pub(super) const NODE_BUILTINS: &[&str] = &[
     "assert",
     "async_hooks",
@@ -57,14 +57,14 @@ pub(super) const NODE_BUILTINS: &[&str] = &[
     "zlib",
 ];
 
-/// Les paquets courants connus pour ne déclarer ni commande, ni drapeau, ni route, et ne pas
-/// lire l'environnement pour l'app. Dans le doute, un paquet n'y est pas: aucun analyseur
-/// d'arguments, routeur, middleware, greffon de framework, ni paquet de configuration ou
-/// d'environnement (`debug`, `dotenv`...). Certains lisent des variables pour eux-mêmes (couleurs,
-/// mandataire HTTP): ces noms-là ne sont pas des réglages de l'app.
+/// The common packages known to declare no command, flag or route, and not to read the
+/// environment for the app. When in doubt, a package is not in it: no argument parser, router,
+/// middleware, framework plugin, nor configuration or environment package (`debug`,
+/// `dotenv`...). Some read variables for themselves (colors, HTTP proxy): those names are not
+/// settings of the app.
 pub(super) const KNOWN_INERT: &[&str] = &[
-    // Interface (rendu, état, styles, composants). Pas `styled-components`, qui lit SC_ATTR,
-    // REACT_APP_SC_ATTR et SC_DISABLE_SPEEDY pour l'app.
+    // Interface (rendering, state, styles, components). Not `styled-components`, which reads
+    // SC_ATTR, REACT_APP_SC_ATTR and SC_DISABLE_SPEEDY for the app.
     "@chakra-ui/react",
     "@emotion/css",
     "@emotion/react",
@@ -117,7 +117,7 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "three",
     "vue",
     "zustand",
-    // Utilitaires, dates, identifiants, validation de données.
+    // Utilities, dates, identifiers, data validation.
     "@paralleldrive/cuid2",
     "ajv",
     "ajv-formats",
@@ -162,7 +162,7 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "validator",
     "yup",
     "zod",
-    // Texte, terminal, formats de fichiers.
+    // Text, terminal, file formats.
     "@iarna/toml",
     "ansi-colors",
     "ansi-styles",
@@ -217,7 +217,7 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "xlsx",
     "xml2js",
     "yaml",
-    // Fichiers, archives, asynchronisme, cache.
+    // Files, archives, asynchrony, cache.
     "adm-zip",
     "archiver",
     "async",
@@ -248,7 +248,7 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "rimraf",
     "tar",
     "tmp",
-    // Clients HTTP (ils appellent des routes, n'en déclarent pas).
+    // HTTP clients (they call routes, they do not declare any).
     "axios",
     "cross-fetch",
     "form-data",
@@ -261,7 +261,7 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "socket.io-client",
     "superagent",
     "supertest",
-    // Cryptographie, jetons, gabarits, journaux.
+    // Cryptography, tokens, templates, logs.
     "argon2",
     "bcrypt",
     "bcryptjs",
@@ -275,17 +275,17 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "pino",
     "pug",
     "winston",
-    // Bases de données (clients sans lecture de l'environnement). Pas `pg` (PGHOST, PGUSER,
-    // PGPASSWORD... quand l'app ne les passe pas), ni ce qui le charge pour l'app (`knex`,
-    // `sequelize`, `drizzle-orm`), ni `mongodb` et `mongoose` (identifiants AWS lus dans
-    // l'environnement pour MONGODB-AWS), ni `nodemailer` (ETHEREAL_API, ETHEREAL_API_KEY...
-    // pour les comptes de test).
+    // Databases (clients that do not read the environment). Not `pg` (PGHOST, PGUSER,
+    // PGPASSWORD... when the app does not pass them), nor what loads it for the app (`knex`,
+    // `sequelize`, `drizzle-orm`), nor `mongodb` and `mongoose` (AWS credentials read from the
+    // environment for MONGODB-AWS), nor `nodemailer` (ETHEREAL_API, ETHEREAL_API_KEY...
+    // for test accounts).
     "better-sqlite3",
     "ioredis",
     "mysql2",
     "redis",
     "sqlite3",
-    // Exécution et tests.
+    // Runtime and tests.
     "@babel/runtime",
     "@faker-js/faker",
     "@jest/globals",
@@ -305,11 +305,11 @@ pub(super) const KNOWN_INERT: &[&str] = &[
     "vitest",
 ];
 
-/// Les serveurs que le détecteur lit autrement que par leurs appels: routes en fichiers
-/// (`file_convention`) ou routage à la main (`serves`).
+/// The servers the detector reads otherwise than through their calls: file-based routes
+/// (`file_convention`) or hand-written routing (`serves`).
 const FILE_ROUTED: &[&str] = &["koa", "next", "nuxt", "@sveltejs/kit"];
 
-/// Un paquet que le détecteur lit, ou signale avec son propre site.
+/// A package the detector reads, or reports with its own site.
 fn is_read(package: &str) -> bool {
     FRAMEWORKS.contains(&package)
         || COMMANDER.contains(&package)
@@ -322,7 +322,7 @@ fn is_read(package: &str) -> bool {
         || package.starts_with("@remix-run/")
 }
 
-/// Un paquet lu qui n'a de site que s'il est employé (`library_used`).
+/// A read package that has a site only if it is used (`library_used`).
 fn reported_on_use(package: &str) -> bool {
     ENV_LIBRARIES.contains(&package)
         || OTHER_SERVERS.contains(&package)
@@ -330,10 +330,10 @@ fn reported_on_use(package: &str) -> bool {
 }
 
 impl Collector {
-    /// Remplit `unknown_packages`: un paquet par fichier, à sa première ligne. Une bibliothèque
-    /// d'environnement ou un serveur sans détecteur chargé pour son effet (`import "x/register"`)
-    /// n'a pas de site d'emploi: on le pose ici, car l'import seul l'exécute. Un import qui lie un
-    /// nom jamais employé n'en a pas: TypeScript l'efface.
+    /// Fills `unknown_packages`: one package per file, at its first line. An environment library
+    /// or a server without a detector, loaded for its effect (`import "x/register"`), has no
+    /// site of use: it is set here, because the import alone runs it. An import that binds a
+    /// name never used has none: TypeScript erases it.
     pub(super) fn report_unknown_packages(&mut self) {
         let mut seen = HashSet::new();
         let mut unknown = Vec::new();
@@ -440,8 +440,8 @@ mod tests {
 
     #[test]
     fn packages_that_can_hide_a_surface_are_listed() {
-        // A4, A5, A8: un greffon d'environnement, des décorateurs de routes, un analyseur
-        // d'arguments sans détecteur; et ceux qui ne sont jamais inertes.
+        // A4, A5, A8: an environment plugin, route decorators, an argument parser without a
+        // detector; and those that are never inert.
         let source = "import fastifyEnv from '@fastify/env';
             import { JsonController } from 'routing-controllers';
             import { controller } from 'inversify-express-utils';
@@ -468,8 +468,8 @@ mod tests {
 
     #[test]
     fn libraries_that_read_the_environment_for_the_app_are_not_inert() {
-        // Ils lisent des variables pour l'app (PGHOST, AWS_ACCESS_KEY_ID, SC_ATTR, ETHEREAL_API):
-        // ils restent listés. Témoins: des clients qui ne lisent rien de tel.
+        // They read variables for the app (PGHOST, AWS_ACCESS_KEY_ID, SC_ATTR, ETHEREAL_API):
+        // they stay listed. Controls: clients that read nothing of the kind.
         let source = "import knex from 'knex';
             import { Sequelize } from 'sequelize';
             import { drizzle } from 'drizzle-orm/node-postgres';
@@ -511,7 +511,7 @@ const a = process.env.A;");
         assert!(s.unknown_packages.is_empty());
         let s = run("require('socket.io');");
         assert_eq!(s.unresolved.len(), 1, "{:?}", s.unresolved);
-        // Un nom importé jamais employé: TypeScript efface l'import.
+        // An imported name never used: TypeScript erases the import.
         assert!(run("import lib from 'convict';").unresolved.is_empty());
     }
 

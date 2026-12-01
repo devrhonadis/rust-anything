@@ -1,11 +1,11 @@
-//! Variables d'environnement: `process.env`, `Bun.env`, `import.meta.env`, `Deno.env.get`.
+//! Environment variables: `process.env`, `Bun.env`, `import.meta.env`, `Deno.env.get`.
 //!
-//! Un accès au nom littéral est une obligation. Un accès au nom calculé, ou l'objet entier
-//! (étalé, parcouru, passé en argument), est un site non énuméré. Deux usages ne lisent rien et
-//! restent hors du compte: l'écriture (`process.env.X = ...`) et la transmission telle quelle à un
-//! processus lancé (`spawn(cmd, { env: process.env })` de `child_process`, `execa`, `cross-spawn`,
-//! `new Worker(f, { env })`). Toute autre fonction qui reçoit `{ env: process.env }`, et toute
-//! propriété à qui on l'affecte (`this.env = process.env`), peut le lire: c'est un site.
+//! An access by literal name is an obligation. An access by computed name, or the whole object
+//! (spread, iterated, passed as an argument), is an unenumerated site. Two uses read nothing and
+//! stay out of the count: a write (`process.env.X = ...`) and passing it as is to a launched
+//! process (`spawn(cmd, { env: process.env })` of `child_process`, `execa`, `cross-spawn`,
+//! `new Worker(f, { env })`). Any other function that receives `{ env: process.env }`, and any
+//! property it is assigned to (`this.env = process.env`), can read it: that is a site.
 
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentOperator, AssignmentTarget, AssignmentTargetMaybeDefault,
@@ -27,8 +27,8 @@ use super::syntax::{
 use super::{Collector, MAX_DEPTH};
 use crate::obligations::Family;
 
-/// Les méthodes de `Object.prototype`: `process.env.hasOwnProperty(...)` n'est pas la variable
-/// `hasOwnProperty` mais un usage de l'objet entier.
+/// The methods of `Object.prototype`: `process.env.hasOwnProperty(...)` is not the variable
+/// `hasOwnProperty` but a use of the whole object.
 const OBJECT_METHODS: &[&str] = &[
     "hasOwnProperty",
     "isPrototypeOf",
@@ -39,8 +39,7 @@ const OBJECT_METHODS: &[&str] = &[
     "constructor",
 ];
 
-/// Les constantes que Vite définit dans `import.meta.env`: ce ne sont pas des variables
-/// d'environnement.
+/// The constants Vite defines in `import.meta.env`: they are not environment variables.
 const VITE_CONSTANTS: &[&str] = &["DEV", "PROD", "MODE", "BASE_URL", "SSR"];
 
 const AMBIGUOUS_ALIAS: &str =
@@ -48,8 +47,8 @@ const AMBIGUOUS_ALIAS: &str =
 const WHOLE_ENV: &str = "the whole environment object is used (spread, iterated, copied or passed on), so the variable names cannot be listed";
 const COMPUTED_NAME: &str = "environment variable name is not a string literal";
 
-/// `env(c)` de `hono/adapter`: l'appel rend l'environnement du runtime (variables de Node, de
-/// Bun, de Deno, ou liaisons de Cloudflare), lu comme `process.env`.
+/// `env(c)` of `hono/adapter`: the call returns the runtime's environment (variables of Node,
+/// Bun or Deno, or Cloudflare bindings), read like `process.env`.
 fn is_hono_env_call(expr: &Expression<'_>, names: &HashSet<String>) -> bool {
     as_call(expr.get_inner_expression())
         .and_then(|c| ident(&c.callee))
@@ -57,8 +56,8 @@ fn is_hono_env_call(expr: &Expression<'_>, names: &HashSet<String>) -> bool {
 }
 
 /// `process`, `globalThis.process`, `global.process`, `require("process")`,
-/// `await import("process")` (et son `.default`), ou un nom lié au module `process` (import ou
-/// alias `const p = process`, `const p = await import("node:process")`).
+/// `await import("process")` (and its `.default`), or a name bound to the `process` module
+/// (import or alias `const p = process`, `const p = await import("node:process")`).
 fn is_process(expr: &Expression<'_>, names: &HashSet<String>) -> bool {
     is_process_at(expr, names, 0)
 }
@@ -81,13 +80,13 @@ fn is_process_at(expr: &Expression<'_>, names: &HashSet<String>, depth: usize) -
     }
     as_member(expr).is_some_and(|m| match member_name(m).as_deref() {
         Some("process") => matches!(ident(m.object()), Some("globalThis" | "global")),
-        // L'espace de noms d'un import dynamique porte `process` sous `default`.
+        // The namespace of a dynamic import carries `process` under `default`.
         Some("default") => is_process_at(m.object(), names, depth + 1),
         _ => false,
     })
 }
 
-/// `import("process")` ou `import("node:process")`.
+/// `import("process")` or `import("node:process")`.
 pub(super) fn is_process_import(expr: &Expression<'_>) -> bool {
     match expr.get_inner_expression() {
         Expression::ImportExpression(import) => {
@@ -97,7 +96,7 @@ pub(super) fn is_process_import(expr: &Expression<'_>) -> bool {
     }
 }
 
-/// Ce dont on lit `.env`: `process`, `Bun` ou `import.meta`.
+/// What `.env` is read from: `process`, `Bun` or `import.meta`.
 fn has_env_property(expr: &Expression<'_>, names: &HashSet<String>) -> bool {
     is_process(expr, names)
         || ident(expr) == Some("Bun")
@@ -108,7 +107,7 @@ fn is_env_member(member: &MemberExpression<'_>, names: &HashSet<String>) -> bool
     member_name(member).as_deref() == Some("env") && has_env_property(member.object(), names)
 }
 
-/// `import.meta.env`, ou un alias qui en vient.
+/// `import.meta.env`, or an alias that comes from it.
 fn is_vite_env(expr: &Expression<'_>, aliases: &HashSet<String>) -> bool {
     match ident(expr) {
         Some(name) => aliases.contains(name),
@@ -119,14 +118,15 @@ fn is_vite_env(expr: &Expression<'_>, aliases: &HashSet<String>) -> bool {
     }
 }
 
-/// Les alias de l'environnement du fichier, lus avant la visite: une fonction écrite plus haut
-/// que `const env = process.env` s'en sert aussi.
+/// The file's environment aliases, read before the visit: a function written above
+/// `const env = process.env` uses it too.
 struct AliasReader {
-    /// Les noms qui désignent `process`: imports du module, puis alias (`const p = process`).
+    /// The names that stand for `process`: imports of the module, then aliases
+    /// (`const p = process`).
     names: HashSet<String>,
     aliases: HashSet<String>,
     vite: HashSet<String>,
-    /// Les noms locaux de `env` importé de `hono/adapter`.
+    /// The local names of `env` imported from `hono/adapter`.
     hono_env: HashSet<String>,
 }
 
@@ -200,7 +200,7 @@ fn target_member<'e, 'a>(target: &'e AssignmentTarget<'a>) -> Option<&'e MemberE
     target.as_member_expression()
 }
 
-/// Les fonctions de `child_process` qui lancent un processus avec l'option `env`.
+/// The functions of `child_process` that launch a process with the `env` option.
 const CHILD_PROCESS_LAUNCHERS: &[&str] = &[
     "spawn",
     "spawnSync",
@@ -211,13 +211,13 @@ const CHILD_PROCESS_LAUNCHERS: &[&str] = &[
     "fork",
 ];
 
-/// Les paquets dont toute fonction lance un processus (`execa`, `execaSync`, `$`, `execaNode`,
-/// `execaCommand`...; `spawn` et `spawn.sync` de `cross-spawn`).
+/// The packages whose every function launches a process (`execa`, `execaSync`, `$`, `execaNode`,
+/// `execaCommand`...; `spawn` and `spawn.sync` of `cross-spawn`).
 const LAUNCHER_PACKAGES: &[&str] = &["execa", "cross-spawn"];
 
 const PROCESS_LEAK: &str = "the process object is passed on, exported or taken apart, so the environment variables and arguments read through it cannot be listed";
 
-/// La valeur par défaut littérale d'un nom déstructuré: `C = "x"`.
+/// The literal default value of a destructured name: `C = "x"`.
 fn default_of(pattern: &BindingPattern<'_>) -> Option<String> {
     match pattern {
         BindingPattern::AssignmentPattern(a) => text(&a.right).map(|v| format!("default {v:?}")),
@@ -226,15 +226,15 @@ fn default_of(pattern: &BindingPattern<'_>) -> Option<String> {
 }
 
 impl Collector {
-    /// Lit d'avance les alias de l'environnement (déclarations, imports de `process`).
+    /// Reads the environment aliases ahead of the visit (declarations, imports of `process`).
     pub(super) fn seed_env_aliases(&mut self, program: &Program<'_>) {
         for local in self.imports.locals(&["process"]) {
             if local.imported.as_deref() == Some("env") {
                 self.env_aliases.insert(local.name.clone());
             }
         }
-        // `import { env } from "hono/adapter"` (le paquet est normalisé en `hono`); un nom lié
-        // plusieurs fois peut désigner autre chose.
+        // `import { env } from "hono/adapter"` (the package is normalized to `hono`); a name bound
+        // more than once can stand for something else.
         self.hono_env = self
             .imports
             .locals(&["hono"])
@@ -248,8 +248,7 @@ impl Collector {
             vite: HashSet::new(),
             hono_env: self.hono_env.clone(),
         };
-        // Un alias d'un alias peut être déclaré avant celui-ci: on relit jusqu'à ce que rien ne
-        // change.
+        // An alias of an alias can be declared before it: read again until nothing changes.
         for _ in 0..4 {
             let before = reader.aliases.len() + reader.vite.len() + reader.names.len();
             reader.visit_program(program);
@@ -262,7 +261,7 @@ impl Collector {
         self.process_names = reader.names;
     }
 
-    /// `process`, `globalThis.process` ou un nom lié au module.
+    /// `process`, `globalThis.process` or a name bound to the module.
     pub(super) fn is_process(&self, expr: &Expression<'_>) -> bool {
         is_process(expr, &self.process_names)
     }
@@ -271,7 +270,7 @@ impl Collector {
         has_env_property(expr, &self.process_names)
     }
 
-    /// L'expression désigne-t-elle tout l'environnement (ou un alias de lui)?
+    /// Does the expression stand for the whole environment (or an alias of it)?
     pub(super) fn is_env_object(&self, expr: &Expression<'_>) -> bool {
         match ident(expr) {
             Some(name) => self.env_aliases.contains(name),
@@ -282,8 +281,8 @@ impl Collector {
         }
     }
 
-    /// `env(c)` de hono que rien n'a lu par nom (`env(c).X`, `const { X } = env(c)` et
-    /// `const e = env(c)` sont lus avant d'atteindre l'appel): l'objet part entier.
+    /// `env(c)` of hono that nothing read by name (`env(c).X`, `const { X } = env(c)` and
+    /// `const e = env(c)` are read before the call is reached): the object leaves whole.
     pub(super) fn hono_env_call<'a>(&mut self, it: &CallExpression<'a>) -> bool {
         if !ident(&it.callee).is_some_and(|callee| self.hono_env.contains(callee)) {
             return false;
@@ -295,8 +294,8 @@ impl Collector {
         true
     }
 
-    /// `c.env` dans un fichier hono: les liaisons du runtime (Cloudflare Workers), qu'on ne
-    /// liste pas; un site par fichier.
+    /// `c.env` in a hono file: the runtime's bindings (Cloudflare Workers), which are not
+    /// listed; one site per file.
     fn hono_bindings(&mut self, object: &Expression<'_>, span: Span) {
         if self.hono_bindings_seen || !self.libs.has_framework("hono") {
             return;
@@ -310,7 +309,7 @@ impl Collector {
         self.unresolved(Family::Env, span, &reason);
     }
 
-    /// Un nom lu sur `object` (l'environnement), sauf une constante de Vite.
+    /// A name read on `object` (the environment), except a Vite constant.
     fn env_read(
         &mut self,
         object: &Expression<'_>,
@@ -318,7 +317,7 @@ impl Collector {
         span: Span,
         detail: Option<String>,
     ) {
-        // Un alias lié plusieurs fois peut désigner autre chose selon l'endroit.
+        // An alias bound more than once can stand for something else depending on the place.
         if ident(object).is_some_and(|n| self.bindings.is_ambiguous(n)) {
             self.unresolved(Family::Env, span, AMBIGUOUS_ALIAS);
             return;
@@ -337,7 +336,7 @@ impl Collector {
         }
     }
 
-    /// L'objet entier est utilisé à `span`, sauf s'il est transmis à un processus enfant.
+    /// The whole object is used at `span`, unless it is passed to a child process.
     fn env_whole(&mut self, span: Span) {
         if !self.forwarded.contains(&span.start) {
             self.unresolved(Family::Env, span, WHOLE_ENV);
@@ -352,8 +351,8 @@ impl Collector {
             self.env_read(&it.object, property.to_string(), it.span, None);
             return true;
         }
-        // `Deno.env` ailleurs que devant `.get(...)`, `.has(...)`, `.toObject()` (lus par
-        // `deno_env_call`): l'objet part sans qu'on voie ce qu'on y lit.
+        // `Deno.env` anywhere but before `.get(...)`, `.has(...)`, `.toObject()` (read by
+        // `deno_env_call`): the object leaves without seeing what is read from it.
         if property == "env"
             && (self.has_env_property(&it.object) || ident(&it.object) == Some("Deno"))
         {
@@ -368,7 +367,7 @@ impl Collector {
         false
     }
 
-    /// `process.env["NAME"]` et `process.env[name]`; ce dernier ne peut pas être énuméré.
+    /// `process.env["NAME"]` and `process.env[name]`; the latter cannot be enumerated.
     pub(super) fn computed_member<'a>(&mut self, it: &ComputedMemberExpression<'a>) -> bool {
         let key = it.static_property_name();
         let key = key.as_ref().and_then(|k| k.as_str());
@@ -394,7 +393,7 @@ impl Collector {
         false
     }
 
-    /// Un alias de l'environnement lu ailleurs que comme objet d'un accès.
+    /// An environment alias read anywhere but as the object of an access.
     pub(super) fn env_alias_use(&mut self, id: &IdentifierReference<'_>) {
         if self.env_aliases.contains(id.name.as_str()) {
             self.env_whole(id.span);
@@ -414,7 +413,7 @@ impl Collector {
         true
     }
 
-    /// `delete process.env.NAME` est une écriture.
+    /// `delete process.env.NAME` is a write.
     pub(super) fn env_delete<'a>(&mut self, it: &UnaryExpression<'a>) -> bool {
         if it.operator != UnaryOperator::Delete {
             return false;
@@ -431,7 +430,7 @@ impl Collector {
         true
     }
 
-    /// `Deno.env.get("NAME")`, `.has("NAME")` et `.toObject()`.
+    /// `Deno.env.get("NAME")`, `.has("NAME")` and `.toObject()`.
     pub(super) fn deno_env_call<'a>(&mut self, it: &CallExpression<'a>) -> bool {
         let Some(member) = as_member(&it.callee) else {
             return false;
@@ -448,9 +447,9 @@ impl Collector {
                 Some(name) => self.env_found(name, span, None),
                 None => self.unresolved(Family::Env, span, COMPUTED_NAME),
             },
-            // `set` et `delete` écrivent.
+            // `set` and `delete` write.
             Some("set" | "delete") => {}
-            // `toObject()`, et toute autre méthode qu'un Deno futur ajouterait.
+            // `toObject()`, and any other method a future Deno adds.
             _ => self.unresolved(Family::Env, span, WHOLE_ENV),
         }
         for arg in &it.arguments {
@@ -459,7 +458,7 @@ impl Collector {
         true
     }
 
-    /// `const { A, B: b, C = "x" } = process.env` et `const env = process.env`.
+    /// `const { A, B: b, C = "x" } = process.env` and `const env = process.env`.
     pub(super) fn env_declarator<'a>(&mut self, it: &VariableDeclarator<'a>) -> bool {
         let Some(init) = &it.init else { return false };
         if !self.is_env_object(init) {
@@ -486,9 +485,9 @@ impl Collector {
         true
     }
 
-    /// `const { env: { A, B = "x" }, ...rest } = process`: les noms lus sous `env` sont des
-    /// obligations; un reste ou une clé calculée emporte l'objet entier (environnement et
-    /// arguments). `env` lié à un nom est un alias, lu d'avance; `argv` est lu par
+    /// `const { env: { A, B = "x" }, ...rest } = process`: the names read under `env` are
+    /// obligations; a rest or a computed key takes the whole object (environment and
+    /// arguments). `env` bound to a name is an alias, read ahead; `argv` is read by
     /// `argv_declarator`.
     pub(super) fn process_declarator(&mut self, it: &VariableDeclarator<'_>) {
         let (Some(init), BindingPattern::ObjectPattern(object)) = (&it.init, &it.id) else {
@@ -500,7 +499,7 @@ impl Collector {
         for p in &object.properties {
             match key_name(&p.key).as_deref() {
                 Some("env") => self.env_pattern(&p.value),
-                // `argv` est lu par `argv_declarator`; `platform`, `cwd`... ne sont pas la surface.
+                // `argv` is read by `argv_declarator`; `platform`, `cwd`... are not the surface.
                 Some(_) => {}
                 None => self.process_leak(p.span),
             }
@@ -510,8 +509,8 @@ impl Collector {
         }
     }
 
-    /// Le motif lié à `env` dans une déstructuration de `process` (un niveau de valeur par
-    /// défaut au plus: `env: { A } = {}`).
+    /// The pattern bound to `env` in a destructuring of `process` (one level of default value
+    /// at most: `env: { A } = {}`).
     fn env_pattern(&mut self, pattern: &BindingPattern<'_>) {
         let pattern = match pattern {
             BindingPattern::AssignmentPattern(a) => &a.left,
@@ -534,18 +533,18 @@ impl Collector {
         }
     }
 
-    /// L'objet `process` part entier: l'environnement et les arguments qu'on y lira ailleurs
-    /// ne se voient pas.
+    /// The `process` object leaves whole: the environment and arguments read from it elsewhere
+    /// are not seen.
     pub(super) fn process_leak(&mut self, span: Span) {
         self.unresolved(Family::Env, span, PROCESS_LEAK);
         let line = self.lines.of(span);
         self.argv_sites.push((line, PROCESS_LEAK));
     }
 
-    /// Écriture, déstructuration ou alias par affectation; marque aussi `x.env = process.env`.
+    /// Write, destructuring or alias by assignment; also marks `x.env = process.env`.
     pub(super) fn env_assignment<'a>(&mut self, it: &AssignmentExpression<'a>) -> bool {
-        // `options.env = process.env` ne transmet rien encore: la propriété peut être lue
-        // ailleurs (`this.env.PORT`), l'objet y est donc un site, lu comme tout autre usage.
+        // `options.env = process.env` passes nothing on yet: the property can be read
+        // elsewhere (`this.env.PORT`), so the object is a site there, read like any other use.
         let member = target_member(&it.left);
         if it.operator != AssignmentOperator::Assign {
             return false;
@@ -597,8 +596,8 @@ impl Collector {
         }
     }
 
-    /// Marque l'environnement transmis à un processus lancé: `spawn(cmd, { env: process.env })`
-    /// et les autres lanceurs (`is_launcher`); l'objet y part sans être lu par l'app.
+    /// Marks the environment passed to a launched process: `spawn(cmd, { env: process.env })`
+    /// and the other launchers (`is_launcher`); the object leaves there without the app reading it.
     pub(super) fn mark_child_process_env(
         &mut self,
         callee: &Expression<'_>,
@@ -610,7 +609,7 @@ impl Collector {
         self.mark_env_options(arguments);
     }
 
-    /// `new Worker(fichier, { env: process.env })` de `worker_threads` (ou le `Worker` global).
+    /// `new Worker(file, { env: process.env })` of `worker_threads` (or the global `Worker`).
     pub(super) fn mark_worker_env(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
         let worker = match ident(callee) {
             Some(name) => match self.imports.local(name) {
@@ -629,9 +628,9 @@ impl Collector {
         }
     }
 
-    /// Une fonction qui lance un processus: importée de `child_process` sous un nom de
-    /// `CHILD_PROCESS_LAUNCHERS` (`spawn`, `cp.spawn`, `require("child_process").spawn`), ou
-    /// importée d'un paquet de `LAUNCHER_PACKAGES` (`execa`, `execa.sync`).
+    /// A function that launches a process: imported from `child_process` under a name of
+    /// `CHILD_PROCESS_LAUNCHERS` (`spawn`, `cp.spawn`, `require("child_process").spawn`), or
+    /// imported from a package of `LAUNCHER_PACKAGES` (`execa`, `execa.sync`).
     fn is_launcher(&self, callee: &Expression<'_>) -> bool {
         let callee = callee.get_inner_expression();
         if let Some(name) = ident(callee) {
@@ -656,8 +655,8 @@ impl Collector {
                 .any(|package| self.is_module(object, package))
     }
 
-    /// `expr` est le module `package` entier: un import par défaut ou d'espace de noms, ou
-    /// `require(package)` écrit sur place.
+    /// `expr` is the whole `package` module: a default or namespace import, or
+    /// `require(package)` written in place.
     pub(super) fn is_module(&self, expr: &Expression<'_>, package: &str) -> bool {
         let expr = expr.get_inner_expression();
         if let Some(name) = ident(expr) {
@@ -669,7 +668,7 @@ impl Collector {
             .is_some_and(|lit| package_of(&lit.value.display().to_string()) == package)
     }
 
-    /// `{ env: process.env }` ou `{ env: { ...process.env, X } }` parmi les arguments.
+    /// `{ env: process.env }` or `{ env: { ...process.env, X } }` among the arguments.
     fn mark_env_options(&mut self, arguments: &[Argument<'_>]) {
         for arg in arguments {
             let options = arg.as_expression().and_then(object_of);
@@ -679,7 +678,8 @@ impl Collector {
         }
     }
 
-    /// Marque `expr` s'il est l'environnement, ou un objet qui l'étale: `{ ...process.env, X }`.
+    /// Marks `expr` if it is the environment, or an object that spreads it:
+    /// `{ ...process.env, X }`.
     fn mark_forwarded(&mut self, expr: &Expression<'_>, depth: usize) {
         if depth > MAX_DEPTH {
             return;

@@ -1,8 +1,8 @@
-//! `argparse`: les parseurs suivis de variable en variable, leurs sous-commandes et leurs options.
+//! `argparse`: the parsers followed from variable to variable, their subcommands and options.
 //!
-//! Les drapeaux d'un parseur créé dans le fichier sont rangés dans une table et émis à la fin:
-//! `parents=[...]` copie les drapeaux d'un parseur dans un autre, et un parseur qui ne sert que de
-//! parent ne donne rien à la racine.
+//! The flags of a parser created in the file are kept in a table and emitted at the end:
+//! `parents=[...]` copies the flags of one parser into another, and a parser that only serves as
+//! a parent gives nothing to the root.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -20,11 +20,11 @@ const BY_OTHER: &str =
     "flag is added to a parser that is not created in this file; its command is not known";
 const NOT_LITERAL: &str = "option names are not string literals";
 
-/// Les méthodes d'un parseur ou d'un groupe sans effet sur les options acceptées:
-/// `set_defaults` et `get_default` (des valeurs, pas des noms), `print_help`, `print_usage`,
-/// `format_help`, `format_usage` (l'aide), `error` et `exit` (la sortie), `register` (une
-/// action ou un type nommés pour `add_argument`, qui est lu), `convert_arg_line_to_args`
-/// (découpe une ligne d'un fichier d'arguments) et `parse_*` (lus ailleurs).
+/// The methods of a parser or group with no effect on the accepted options:
+/// `set_defaults` and `get_default` (values, not names), `print_help`, `print_usage`,
+/// `format_help`, `format_usage` (the help), `error` and `exit` (the exit), `register` (an
+/// action or a type named for `add_argument`, which is read), `convert_arg_line_to_args`
+/// (splits a line of an arguments file) and `parse_*` (read elsewhere).
 const INERT_METHODS: &[&str] = &[
     "set_defaults",
     "get_default",
@@ -38,7 +38,7 @@ const INERT_METHODS: &[&str] = &[
     "convert_arg_line_to_args",
 ];
 
-/// Les parseurs créés dans le fichier, par identité de l'appel qui les construit.
+/// The parsers created in the file, by identity of the call that builds them.
 #[derive(Default)]
 pub(super) struct Table {
     parsers: BTreeMap<usize, Parser>,
@@ -46,19 +46,19 @@ pub(super) struct Table {
 
 struct Parser {
     cmd: Cmd,
-    /// Les drapeaux déclarés sur ce parseur (et ses groupes), que ses enfants héritent, avec
-    /// l'endroit où chacun est ajouté.
+    /// The flags declared on this parser (and its groups), which its children inherit, with
+    /// the place where each is added.
     flags: Vec<(FlagDecl, Pos)>,
-    /// Ce que seul ce parseur accepte (`@fichier`): `parents=` ne le copie pas.
+    /// What only this parser accepts (`@file`): `parents=` does not copy it.
     own: Vec<FlagDecl>,
-    /// Les parseurs dont celui-ci copie les drapeaux, avec l'endroit où il est créé: `parents=`
-    /// copie ce que le parent porte à ce moment-là.
+    /// The parsers whose flags this one copies, with the place where it is created: `parents=`
+    /// copies what the parent holds at that moment.
     parents: Vec<(usize, Pos)>,
     used_as_parent: bool,
     parsed: bool,
-    /// Les caractères qui ouvrent une option (`prefix_chars`).
+    /// The characters that open an option (`prefix_chars`).
     prefixes: String,
-    /// Le site « commande non connue » est déjà signalé.
+    /// The "command not known" site has already been reported.
     uncertain_reported: bool,
 }
 
@@ -97,10 +97,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une méthode que le détecteur ne lit pas, appelée sur un parseur, un groupe ou des
-    /// sous-parseurs créés dans le fichier: elle peut ajouter des options (ou des
-    /// sous-commandes) qu'on ne voit pas. Les méthodes de `INERT_METHODS` ne changent rien aux
-    /// noms acceptés.
+    /// A method the detector does not read, called on a parser, a group or subparsers created
+    /// in the file: it may add options (or subcommands) that are not seen. The methods of
+    /// `INERT_METHODS` change nothing about the accepted names.
     fn other_parser_method(&mut self, call: Node<'t>, receiver: Node<'t>, method: &str) {
         let subparsers = match self.value_of(receiver) {
             Value::Known(Var::Parser(..)) => false,
@@ -133,7 +132,7 @@ impl<'t> Ctx<'t> {
             .or_insert_with(|| Parser::new(cmd.clone()))
     }
 
-    /// `ArgumentParser(...)` ou `sub.add_parser(...)`: ses parents, ses préfixes, `@fichier`.
+    /// `ArgumentParser(...)` or `sub.add_parser(...)`: its parents, its prefixes, `@file`.
     fn parser_created(&mut self, call: Node<'t>, cmd: Cmd, id: usize) {
         let args = Args::read(call, self.source);
         let at = line(call);
@@ -181,8 +180,8 @@ impl<'t> Ctx<'t> {
         if let Some(node) = args.keyword("prefix_chars") {
             match literal_string(node, self.source) {
                 Some(prefixes) if !prefixes.is_empty() => {
-                    // Les préfixes sont lus pour énumérer, mais les preuves ne savent lire que
-                    // `-`: tout autre jeu est un site, donc aucun drapeau n'est lié seul.
+                    // The prefixes are read to enumerate, but the evidence can only read `-`:
+                    // any other set is a site, so no flag is bound on its own.
                     if prefixes != "-" {
                         self.unresolved(
                             Family::Flag,
@@ -228,8 +227,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La valeur des appels `p.add_subparsers()`, `sub.add_parser(...)` et des groupes d'options,
-    /// qui rendent un objet du même parseur.
+    /// The value of the calls `p.add_subparsers()`, `sub.add_parser(...)` and of option groups,
+    /// which return an object of the same parser.
     pub(super) fn method_value(&self, call: Node<'t>) -> Option<Value> {
         let (receiver, method) = method_call(call, self.source)?;
         match method.as_str() {
@@ -248,8 +247,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La commande que le parseur ou les sous-parseurs `receiver` servent; un objet venu
-    /// d'ailleurs n'a pas de place connue ici.
+    /// The command that the parser or subparsers `receiver` serve; an object that comes from
+    /// elsewhere has no known place here.
     fn owner(&self, receiver: Node<'t>) -> Cmd {
         match self.value_of(receiver) {
             Value::Known(Var::Parser(cmd, _) | Var::Subparsers(cmd)) => cmd,
@@ -257,8 +256,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le receveur est un objet argparse: créé ici, reçu en paramètre ou d'un import, ou
-    /// inconnu dans un fichier qui importe argparse.
+    /// The receiver is an argparse object: created here, received as a parameter or from an
+    /// import, or unknown in a file that imports argparse.
     fn argparse_relevant(&self, receiver: Node<'t>, value: &Value) -> bool {
         if self.not_a_parser(receiver, value) {
             return false;
@@ -270,7 +269,7 @@ impl<'t> Ctx<'t> {
             || self.is_received(receiver)
     }
 
-    /// Le receveur est lié, dans sa portée, à une valeur prouvée n'être aucun parseur.
+    /// The receiver is bound, in its scope, to a value proven not to be any parser.
     fn not_a_parser(&self, receiver: Node<'t>, value: &Value) -> bool {
         matches!(value, Value::Unknown)
             && self
@@ -305,8 +304,8 @@ impl<'t> Ctx<'t> {
             return;
         };
         let is_option = first.chars().next().is_some_and(|c| prefixes.contains(c));
-        // Une option écrite `--x` se déclare ainsi même sur un objet inconnu; un positionnel,
-        // seulement sur un objet argparse.
+        // An option written `--x` is declared that way even on an unknown object; a positional,
+        // only on an argparse object.
         if !relevant && !is_option {
             return;
         }
@@ -334,9 +333,9 @@ impl<'t> Ctx<'t> {
                 let negated = format!("--no-{}", name.trim_start_matches('-'));
                 detail = Some(detail.map_or(negated.clone(), |d| format!("{d}, {negated}")));
             }
-            // Une option qui prend le reste de la ligne (`nargs=argparse.REMAINDER`, `"..."`,
-            // `PARSER`, ou un `nargs` illisible) avale les options qui la suivent: le détail le
-            // dit, et `read_case` ne lit pas un cas où une option vient après elle.
+            // An option that takes the rest of the line (`nargs=argparse.REMAINDER`, `"..."`,
+            // `PARSER`, or an unreadable `nargs`) swallows the options that follow it: the detail
+            // says so, and `read_case` does not read a case where an option comes after it.
             if self.positional_arity(&args).2 {
                 detail = Some(detail.map_or(OPTION_REMAINDER.to_string(), |d| {
                     format!("{d}; {OPTION_REMAINDER}")
@@ -344,7 +343,7 @@ impl<'t> Ctx<'t> {
             }
             (name, detail)
         } else if !first.is_empty() {
-            // Un paramètre positionnel: il se nomme comme dans le code, sans tiret.
+            // A positional parameter: it is named as in the code, without a dash.
             let (optional, variadic, remainder) = self.positional_arity(&args);
             let kind = if remainder {
                 POSITIONAL_REMAINDER
@@ -390,8 +389,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `parse_args()` et ses variantes: le parseur est un programme. `parse_known_args` laisse en
-    /// plus au programme les arguments qu'il ne déclare pas: on ne peut pas les énumérer.
+    /// `parse_args()` and its variants: the parser is a program. `parse_known_args` also leaves
+    /// the program the arguments it does not declare: they cannot be enumerated.
     fn parse_call(&mut self, call: Node<'t>, receiver: Node<'t>, method: &str) {
         let value = self.value_of(receiver);
         if let Value::Known(Var::Parser(cmd, id)) = &value {
@@ -403,11 +402,11 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `nargs` d'un positionnel ou d'une option (seul le troisième champ sert aux options):
-    /// (facultatif, à valeurs multiples, peut avaler les options qui suivent). Facultatif: `?`,
-    /// `*`; multiples: `*`, `+`, N > 1. `REMAINDER` (`"..."`) et `PARSER` (`"A..."`) avalent le reste de la ligne, options comprises; un `nargs` que le
-    /// détecteur ne sait pas lire (une variable, une constante inconnue) peut en être un: dans le
-    /// doute il avale.
+    /// `nargs` of a positional or an option (only the third field serves for options):
+    /// (optional, takes multiple values, may swallow the options that follow). Optional: `?`,
+    /// `*`; multiple: `*`, `+`, N > 1. `REMAINDER` (`"..."`) and `PARSER` (`"A..."`) swallow the
+    /// rest of the line, options included; a `nargs` that the detector cannot read (a variable,
+    /// an unknown constant) may be one of them: when in doubt it swallows.
     fn positional_arity(&self, args: &Args<'t>) -> (bool, bool, bool) {
         let Some(nargs) = args.keyword("nargs") else {
             return (false, false, false);
@@ -439,7 +438,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `action=argparse.BooleanOptionalAction` ajoute l'écriture `--no-...`.
+    /// `action=argparse.BooleanOptionalAction` adds the `--no-...` spelling.
     fn boolean_optional(&self, args: &Args<'t>) -> bool {
         args.keyword("action")
             .and_then(|a| self.qualify(a))
@@ -473,7 +472,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `aliases=["a", "b"]`, en détail; un alias qui n'est pas un littéral est signalé.
+    /// `aliases=["a", "b"]`, as the detail; an alias that is not a literal is reported.
     fn aliases(&mut self, args: &Args<'t>, at: u32) -> Option<String> {
         let node = args.keyword("aliases")?;
         match literal_strings(node, self.source) {
@@ -492,9 +491,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Émet les drapeaux de chaque parseur sous sa portée, avec ceux de ses parents. Un parseur
-    /// racine qui sert de parent sans être lu (`parse_args`) dans le fichier n'est pas le
-    /// programme: ses drapeaux ne vont qu'à ceux qui l'héritent.
+    /// Emits the flags of each parser under its scope, with those of its parents. A root parser
+    /// that serves as a parent without being read (`parse_args`) in the file is not the
+    /// program: its flags go only to those that inherit it.
     pub(super) fn argparse_finish(&mut self) {
         let table = std::mem::take(&mut self.parsers);
         let mut emitted = HashSet::new();
@@ -506,8 +505,8 @@ impl<'t> Ctx<'t> {
                 decls.extend(parser.flags.iter().map(|(d, _)| d));
                 decls.extend(&parser.own);
             }
-            // Un parent donne les drapeaux qu'il porte quand l'enfant est créé. Quand l'ordre
-            // n'est pas prouvé (autre portée, boucle, branche), il les donne tous, avec un site.
+            // A parent gives the flags it holds when the child is created. When the order is
+            // not proven (other scope, loop, branch), it gives all of them, with a site.
             let mut stack = parser.parents.clone();
             let mut visited = HashSet::new();
             let mut unproven: Option<u32> = None;
@@ -551,7 +550,7 @@ impl<'t> Ctx<'t> {
     }
 }
 
-/// Les méthodes d'`argparse` qui lisent une liste d'arguments.
+/// The `argparse` methods that read a list of arguments.
 pub(super) fn is_parse_method(method: &str) -> bool {
     matches!(
         method,

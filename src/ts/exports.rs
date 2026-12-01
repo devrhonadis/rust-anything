@@ -464,8 +464,8 @@ fn is_module_exports(e: &Expression) -> bool {
             && matches!(&m.object, Expression::Identifier(o) if o.name == "module"))
 }
 
-/// Ce que vise une affectation CommonJS : `Some(None)` pour `module.exports = ...`,
-/// `Some(Some(nom))` pour `exports.nom = ...`, `None` quand ce n'en est pas une.
+/// What a CommonJS assignment targets: `Some(None)` for `module.exports = ...`,
+/// `Some(Some(name))` for `exports.name = ...`, `None` when it is not one.
 fn commonjs_target(left: &oxc_ast::ast::AssignmentTarget) -> Option<Option<String>> {
     let oxc_ast::ast::AssignmentTarget::StaticMemberExpression(m) = left else {
         return None;

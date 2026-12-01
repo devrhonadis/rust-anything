@@ -1,4 +1,4 @@
-//! Petits outils sur l'arbre tree-sitter de Python: imports, littéraux, arguments d'appel.
+//! Small helpers over Python's tree-sitter tree: imports, literals, call arguments.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -6,9 +6,9 @@ use tree_sitter::Node;
 
 use crate::lang::syntax::{named_children, text, walk};
 
-/// Les noms qu'un `from m import *` lie et que le détecteur lit, pour les modules de la
-/// bibliothèque standard dont il connaît les exports (`__all__` de Python 3.13, ou les noms publics
-/// d'un module sans `__all__` comme `sys` et `posix`).
+/// The names that a `from m import *` binds and that the detector reads, for the standard library
+/// modules whose exports it knows (`__all__` of Python 3.13, or the public names of a module
+/// without `__all__` such as `sys` and `posix`).
 pub(super) const STAR_NAMES: &[(&str, &[&str])] = &[
     (
         "os",
@@ -68,14 +68,14 @@ pub(super) const STAR_NAMES: &[(&str, &[&str])] = &[
     ("pathlib", &["Path", "PosixPath", "WindowsPath"]),
 ];
 
-/// Ce que les `import` d'un fichier lient: nom local vers nom qualifié.
+/// What the `import`s of a file bind: local name to qualified name.
 #[derive(Default)]
 pub(super) struct Imports {
     names: HashMap<String, String>,
-    /// Le module de tête de chaque import, avec la ligne du premier.
+    /// The head module of each import, with the line of the first.
     modules: BTreeMap<String, u32>,
-    /// Les `from m import *`: le module tel qu'écrit (points d'un import relatif compris) et la
-    /// ligne.
+    /// The `from m import *`: the module as written (dots of a relative import included) and the
+    /// line.
     pub(super) stars: Vec<(String, u32)>,
 }
 
@@ -90,7 +90,7 @@ impl Imports {
         imports
     }
 
-    /// `import a.b` lie `a`; `import a.b as c` lie `c` à `a.b`.
+    /// `import a.b` binds `a`; `import a.b as c` binds `c` to `a.b`.
     fn plain(&mut self, node: Node, source: &str) {
         let mut cursor = node.walk();
         for item in node.children_by_field_name("name", &mut cursor) {
@@ -104,7 +104,7 @@ impl Imports {
         }
     }
 
-    /// `from a.b import c as d` lie `d` à `a.b.c`.
+    /// `from a.b import c as d` binds `d` to `a.b.c`.
     fn from(&mut self, node: Node, source: &str) {
         let Some(module) = node.child_by_field_name("module_name") else {
             return;
@@ -120,7 +120,7 @@ impl Imports {
             let local = alias.unwrap_or_else(|| name.clone());
             self.names.insert(local, format!("{module}.{name}"));
         }
-        // `from os import *`: les noms que le détecteur lit sont liés comme par un import nommé.
+        // `from os import *`: the names that the detector reads are bound as by a named import.
         if named_children(node)
             .iter()
             .any(|c| c.kind() == "wildcard_import")
@@ -135,17 +135,17 @@ impl Imports {
         }
     }
 
-    /// La ligne du premier import dont le module de tête est `module`.
+    /// The line of the first import whose head module is `module`.
     pub(super) fn line_of(&self, module: &str) -> Option<u32> {
         self.modules.get(module).copied()
     }
 
-    /// Les modules de tête importés en absolu, avec la ligne du premier import.
+    /// The head modules imported as absolute, with the line of the first import.
     pub(super) fn modules(&self) -> impl Iterator<Item = (&str, u32)> {
         self.modules.iter().map(|(m, l)| (m.as_str(), *l))
     }
 
-    /// Le nom qualifié qu'un nom local désigne par un import.
+    /// The qualified name that a local name stands for through an import.
     pub(super) fn resolve(&self, local: &str) -> Option<&str> {
         self.names.get(local).map(String::as_str)
     }
@@ -154,8 +154,8 @@ impl Imports {
         self.modules.contains_key(module)
     }
 
-    /// Le nom qualifié qu'une expression désigne grâce aux imports: `o.environ` donne
-    /// `os.environ` après `import os as o`. `None` pour tout ce qui ne vient pas d'un import.
+    /// The qualified name that an expression stands for through the imports: `o.environ` gives
+    /// `os.environ` after `import os as o`. `None` for anything that does not come from an import.
     pub(super) fn qualify(&self, node: Node, source: &str) -> Option<String> {
         let (base, names) = chain(node, source)?;
         let mut qualified = self.names.get(base)?.clone();
@@ -167,13 +167,13 @@ impl Imports {
     }
 }
 
-/// La profondeur au-delà de laquelle une chaîne d'attributs ou de parenthèses n'est plus lue:
-/// aucun programme réel n'écrit `a.b.c` sur plus de quelques niveaux, et une chaîne de milliers de
-/// niveaux ne doit ni faire déborder la pile ni coûter un temps quadratique.
+/// The depth beyond which a chain of attributes or parentheses is no longer read: no real program
+/// writes `a.b.c` over more than a few levels, and a chain of thousands of levels must neither
+/// overflow the stack nor cost quadratic time.
 pub(super) const MAX_DEPTH: usize = 64;
 
-/// La base d'une chaîne `a.b.c` et ses attributs, du plus externe au plus interne; `None` si la
-/// chaîne n'est pas faite d'identifiants ou dépasse `MAX_DEPTH`.
+/// The base of a chain `a.b.c` and its attributes, from the outermost to the innermost; `None` if
+/// the chain is not made of identifiers or exceeds `MAX_DEPTH`.
 fn chain<'a>(node: Node, source: &'a str) -> Option<(&'a str, Vec<&'a str>)> {
     let mut names = Vec::new();
     let mut current = node;
@@ -197,7 +197,7 @@ fn compact(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Le nom pointé d'un import et son alias éventuel.
+/// The dotted name of an import and its alias, if any.
 fn split_alias(item: Node, source: &str) -> (String, Option<String>) {
     if item.kind() == "aliased_import" {
         let name = item
@@ -212,17 +212,17 @@ fn split_alias(item: Node, source: &str) -> (String, Option<String>) {
     }
 }
 
-/// Le dernier segment d'un nom qualifié: `flask.app.Flask` donne `Flask`.
+/// The last segment of a qualified name: `flask.app.Flask` gives `Flask`.
 pub(super) fn last(qualified: &str) -> &str {
     qualified.rsplit('.').next().unwrap_or(qualified)
 }
 
-/// Le premier segment d'un nom qualifié: `flask.app.Flask` donne `flask`.
+/// The first segment of a qualified name: `flask.app.Flask` gives `flask`.
 pub(super) fn head(qualified: &str) -> &str {
     qualified.split('.').next().unwrap_or(qualified)
 }
 
-/// La valeur d'un littéral chaîne sans interpolation ni préfixe `b`; `None` sinon.
+/// The value of a string literal without interpolation or `b` prefix; `None` otherwise.
 pub(super) fn literal_string(node: Node, source: &str) -> Option<String> {
     let mut node = node;
     for _ in 0..MAX_DEPTH {
@@ -242,8 +242,8 @@ pub(super) fn literal_string(node: Node, source: &str) -> Option<String> {
     }
 }
 
-/// Le nom d'une variable d'environnement: un littéral chaîne, ou un littéral d'octets ASCII sans
-/// échappement (`b"HOME"`, clé de `os.environb`). `None` sinon.
+/// The name of an environment variable: a string literal, or an ASCII bytes literal without
+/// escapes (`b"HOME"`, key of `os.environb`). `None` otherwise.
 pub(super) fn literal_name(node: Node, source: &str) -> Option<String> {
     literal_string(node, source).or_else(|| literal_bytes(node, source))
 }
@@ -293,8 +293,7 @@ fn string_body(node: Node, source: &str) -> Option<String> {
     (body.len() >= 2 * quote).then(|| body[quote..body.len() - quote].to_string())
 }
 
-/// Les chaînes d'une liste, d'un tuple ou d'un ensemble de littéraux; `None` si un élément n'en
-/// est pas un.
+/// The strings of a list, tuple or set of literals; `None` if an element is not one.
 pub(super) fn literal_strings(node: Node, source: &str) -> Option<Vec<String>> {
     match node.kind() {
         "list" | "tuple" | "set" => named_children(node)
@@ -306,12 +305,12 @@ pub(super) fn literal_strings(node: Node, source: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Les arguments d'un appel.
+/// The arguments of a call.
 #[derive(Default)]
 pub(super) struct Args<'t> {
     pub positional: Vec<Node<'t>>,
     pub keywords: Vec<(String, Node<'t>)>,
-    /// Un `*args` ou un `**kwargs` cache peut-être d'autres arguments.
+    /// A `*args` or a `**kwargs` may hide other arguments.
     pub splat: bool,
 }
 
@@ -350,7 +349,7 @@ impl<'t> Args<'t> {
             .map(|(_, v)| *v)
     }
 
-    /// L'argument en position `index` ou, à défaut, le mot-clé `name`.
+    /// The argument at position `index` or, failing that, the keyword `name`.
     pub(super) fn get(&self, index: usize, name: &str) -> Option<Node<'t>> {
         self.positional
             .get(index)
@@ -359,7 +358,7 @@ impl<'t> Args<'t> {
     }
 }
 
-/// `a` ou `self.parser`: la clé sous laquelle une variable est suivie.
+/// `a` or `self.parser`: the key under which a variable is tracked.
 pub(super) fn key(node: Node, source: &str) -> Option<String> {
     let (base, names) = chain(node, source)?;
     let mut key = base.to_string();
@@ -370,7 +369,7 @@ pub(super) fn key(node: Node, source: &str) -> Option<String> {
     Some(key)
 }
 
-/// Le nom de la méthode et le receveur d'un appel `receveur.methode(...)`.
+/// The method name and the receiver of a call `receiver.method(...)`.
 pub(super) fn method_call<'t>(call: Node<'t>, source: &str) -> Option<(Node<'t>, String)> {
     let function = call.child_by_field_name("function")?;
     if function.kind() != "attribute" {
@@ -380,8 +379,8 @@ pub(super) fn method_call<'t>(call: Node<'t>, source: &str) -> Option<(Node<'t>,
     Some((function.child_by_field_name("object")?, name))
 }
 
-/// Un identifiant qui est une référence à une variable, pas un nom d'attribut, de paramètre, de
-/// mot-clé ni une partie d'un `import`.
+/// An identifier that is a reference to a variable, not an attribute name, a parameter name, a
+/// keyword or a part of an `import`.
 pub(super) fn is_reference(node: Node) -> bool {
     let Some(parent) = node.parent() else {
         return true;
@@ -410,7 +409,7 @@ pub(super) fn is_reference(node: Node) -> bool {
     }
 }
 
-/// Les noms des paramètres d'une définition de fonction.
+/// The parameter names of a function definition.
 pub(super) fn parameter_names(function: Node, source: &str) -> Vec<String> {
     let Some(parameters) = function.child_by_field_name("parameters") else {
         return Vec::new();
@@ -431,16 +430,15 @@ pub(super) fn parameter_names(function: Node, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// La définition de fonction qui contient `node`, la plus proche d'abord.
+/// The function definitions that contain `node`, the nearest first.
 ///
-/// `Node::parent` coûte la profondeur du nœud: on ne remonte donc que `MAX_ANCESTORS` niveaux, ce
-/// qui laisse largement de la place au code réel et borne le coût d'une chaîne de milliers de
-/// niveaux.
+/// `Node::parent` costs the depth of the node: so only `MAX_ANCESTORS` levels are climbed, which
+/// leaves plenty of room for real code and bounds the cost of a chain of thousands of levels.
 pub(super) fn enclosing_functions(node: Node) -> impl Iterator<Item = Node> {
     std::iter::successors(node.parent(), |n| n.parent())
         .take(MAX_ANCESTORS)
         .filter(|n| n.kind() == "function_definition")
 }
 
-/// Combien d'ancêtres on regarde au plus pour trouver la fonction qui contient un nœud.
+/// How many ancestors are looked at, at most, to find the function that contains a node.
 const MAX_ANCESTORS: usize = 256;

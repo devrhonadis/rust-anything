@@ -1,9 +1,9 @@
-//! Combien de fois chaque nom est lié dans le fichier (déclaration, paramètre, `catch`, import,
-//! nom de fonction ou de classe), et quels noms sont des paramètres.
+//! How many times each name is bound in the file (declaration, parameter, `catch`, import,
+//! function or class name), and which names are parameters.
 //!
-//! On ne suit pas les portées: un nom lié une seule fois désigne la même chose partout, donc son
-//! origine est prouvée; un nom lié plusieurs fois peut désigner autre chose selon l'endroit, donc
-//! son origine est inconnue.
+//! Scopes are not followed: a name bound only once stands for the same thing everywhere, so its
+//! origin is proven; a name bound several times can stand for something else depending on the
+//! place, so its origin is unknown.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,9 +13,9 @@ use oxc_ast_visit::{Visit, walk};
 #[derive(Default)]
 pub(super) struct Bindings {
     counts: HashMap<String, u32>,
-    /// Les noms liés par un paramètre de fonction: leur valeur vient de l'appelant.
+    /// The names bound by a function parameter: their value comes from the caller.
     params: HashSet<String>,
-    /// Profondeur dans un paramètre (les noms d'un motif `{ a, b }` en sont aussi).
+    /// Depth inside a parameter (the names of a `{ a, b }` pattern are parameters too).
     in_param: u32,
 }
 
@@ -26,22 +26,22 @@ impl Bindings {
         reader
     }
 
-    /// Le nom est-il lié plus d'une fois dans le fichier?
+    /// Is the name bound more than once in the file?
     pub(super) fn is_ambiguous(&self, name: &str) -> bool {
         self.counts.get(name).is_some_and(|n| *n > 1)
     }
 
-    /// Combien de fois le nom est lié dans le fichier.
+    /// How many times the name is bound in the file.
     pub(super) fn count(&self, name: &str) -> u32 {
         self.counts.get(name).copied().unwrap_or(0)
     }
 
-    /// Le nom est-il lié au moins une fois dans le fichier?
+    /// Is the name bound at least once in the file?
     pub(super) fn is_bound(&self, name: &str) -> bool {
         self.counts.contains_key(name)
     }
 
-    /// Le nom est-il (au moins une fois) un paramètre de fonction?
+    /// Is the name (at least once) a function parameter?
     pub(super) fn is_param(&self, name: &str) -> bool {
         self.params.contains(name)
     }

@@ -1,6 +1,6 @@
-//! Les endroits du dépôt que la lecture des fichiers source ne couvre pas, et qui peuvent pourtant
-//! contenir de la surface: fichiers d'interface, cibles du `package.json` hors de l'inventaire,
-//! fichiers d'un autre langage, dossiers écartés par leur nom sous un dossier source.
+//! The places in the repository that reading the source files does not cover, and that may still
+//! hold surface: UI files, `package.json` targets outside the inventory, files of another
+//! language, folders skipped by name under a source folder.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -9,20 +9,20 @@ use super::Family;
 use crate::lang::Lang;
 use crate::ts::discover::{FileKind, Package, Workspace};
 
-/// Un endroit non couvert, et les familles qu'il peut cacher.
+/// A place that is not covered, and the families it may hide.
 pub(super) struct Gap {
     pub families: Vec<Family>,
     pub site: String,
     pub reason: String,
 }
 
-/// Les dossiers que rien ne lit jamais, même pour chercher des trous.
+/// The folders that nothing ever reads, not even to look for gaps.
 const NEVER: [&str; 3] = [".git", "node_modules", "target"];
 
-/// Les extensions de code que lit une cible de `package.json`.
+/// The code extensions that a `package.json` target reads.
 const CODE: [&str; 8] = ["js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx"];
 
-/// Les dossiers de sortie où un `main` compilé pointe, et que la source remplace.
+/// The output folders a compiled `main` points into, and that the source replaces.
 const OUTPUT_DIRS: [&str; 5] = ["dist", "build", "lib", "out", "cjs"];
 
 fn all() -> Vec<Family> {
@@ -39,8 +39,8 @@ fn example(files: &[String]) -> String {
     }
 }
 
-/// Tous les trous du dépôt `root`. `sources` sont les fichiers inventoriés, `read` tous ceux que le
-/// registre a lus (l'inventaire et la fermeture de ses imports).
+/// All the gaps of the repository `root`. `sources` are the inventoried files, `read` all those
+/// the registry read (the inventory and the closure of its imports).
 pub(super) fn find(
     root: &Path,
     lang: Lang,
@@ -69,9 +69,9 @@ pub(super) fn find(
     gaps
 }
 
-/// Les fichiers de configuration (`next.config.js`, `vite.config.ts`) que la découverte écarte
-/// par leur nom et que rien n'a lu, triés. Node les exécute: ils peuvent lire l'environnement.
-/// Un fichier caché (`.eslintrc.js`) n'est pas parcouru et n'y figure pas.
+/// The configuration files (`next.config.js`, `vite.config.ts`) that discovery skips by name and
+/// that nothing read, sorted. Node runs them: they may read the environment. A hidden file
+/// (`.eslintrc.js`) is not walked and is not listed.
 pub(super) fn config_files(lang: Lang, files: &[String], read: &HashSet<String>) -> Vec<String> {
     if lang != Lang::Ts {
         return Vec::new();
@@ -90,8 +90,7 @@ pub(super) fn config_files(lang: Lang, files: &[String], read: &HashSet<String>)
         .collect()
 }
 
-/// Les dossiers qui sont des liens symboliques sous un dossier inventorié: le parcours ne les
-/// suit pas.
+/// The folders that are symlinks under an inventoried folder: the walk does not follow them.
 fn symlinked_dirs(sources: &HashSet<String>, links: &[String], gaps: &mut Vec<Gap>) {
     let under_source = |dir: &str| match dir.rsplit_once('/') {
         Some((parent, _)) => {
@@ -114,9 +113,9 @@ fn symlinked_dirs(sources: &HashSet<String>, links: &[String], gaps: &mut Vec<Ga
     }
 }
 
-/// Les fichiers de code qui sont des liens symboliques: la découverte ne liste que les vrais
-/// fichiers, donc un lien n'est lu que si un import le désigne (la fermeture, elle, le suit).
-/// Qu'il pointe dans le dépôt ou hors de lui, un lien que rien n'a lu cache toutes les familles.
+/// The code files that are symlinks: discovery lists only real files, so a link is read only if
+/// an import names it (the closure does follow it). Whether it points inside the repository or
+/// outside it, a link that nothing read hides every family.
 fn symlinked_files(lang: Lang, links: &[String], read: &HashSet<String>, gaps: &mut Vec<Gap>) {
     let unread: Vec<String> = links
         .iter()
@@ -140,7 +139,7 @@ fn symlinked_files(lang: Lang, links: &[String], read: &HashSet<String>, gaps: &
     }
 }
 
-/// Les fichiers `.pyx` (Cython): aucun lecteur ne les lit.
+/// The `.pyx` files (Cython): no reader reads them.
 fn cython_files(lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
     let pyx: Vec<String> = files
         .iter()
@@ -160,8 +159,8 @@ fn cython_files(lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
     }
 }
 
-/// Un sous-paquet `test/` ou `testing/` importable que la découverte classe en tests: s'il ne
-/// ressemble pas à une suite de tests et que rien ne l'a lu, il cache de la surface.
+/// An importable `test/` or `testing/` subpackage that discovery classes as tests: if it does not
+/// look like a test suite and nothing read it, it hides surface.
 fn importable_tests(
     workspace: &Workspace,
     files: &[String],
@@ -234,7 +233,7 @@ fn ui_files(workspace: &Workspace, gaps: &mut Vec<Gap>) {
     }
 }
 
-/// La taille, en octets, du plus gros fichier du dépôt: ce qui dimensionne la pile du calcul.
+/// The size, in bytes, of the biggest file of the repository: what sizes the computation's stack.
 pub(super) fn largest_file(root: &Path) -> usize {
     let walker = crate::walk::filtered(root, |entry| {
         !(entry.file_type().is_some_and(|t| t.is_dir())
@@ -252,18 +251,18 @@ pub(super) fn largest_file(root: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// Ce que le parcours du dépôt rencontre, relatif à la racine, trié.
+/// What the walk of the repository meets, relative to the root, sorted.
 #[derive(Default)]
 pub(super) struct RepoFiles {
-    /// Les vrais fichiers, hors dossiers que rien ne lit.
+    /// The real files, outside folders that nothing reads.
     pub files: Vec<String>,
-    /// Les dossiers qui sont des liens symboliques: le parcours ne les suit pas.
+    /// The folders that are symlinks: the walk does not follow them.
     pub dir_links: Vec<String>,
-    /// Les fichiers qui sont des liens symboliques: la découverte ne les liste pas.
+    /// The files that are symlinks: discovery does not list them.
     pub file_links: Vec<String>,
 }
 
-/// Tous les fichiers du dépôt, hors dossiers que rien ne lit, et les liens symboliques.
+/// All the files of the repository, outside folders that nothing reads, and the symlinks.
 pub(super) fn repo_files(root: &Path) -> RepoFiles {
     let walker = crate::walk::filtered(root, |entry| {
         !(entry.file_type().is_some_and(|t| t.is_dir())
@@ -273,10 +272,10 @@ pub(super) fn repo_files(root: &Path) -> RepoFiles {
     .require_git(false)
     .build();
     let mut out = RepoFiles::default();
-    // Une entrée illisible (droits, course avec une suppression) n'est rien que le registre
-    // puisse lire non plus; la découverte, qui fait l'inventaire, s'arrête sur elle.
+    // An unreadable entry (permissions, a race with a deletion) is nothing the registry can read
+    // either; discovery, which makes the inventory, stops on it.
     for entry in walker.flatten() {
-        // Le parcours part de `root`: toute entrée est dessous.
+        // The walk starts at `root`: every entry is below it.
         let Ok(rel) = entry.path().strip_prefix(root) else {
             continue;
         };
@@ -285,8 +284,8 @@ pub(super) fn repo_files(root: &Path) -> RepoFiles {
             Some(t) if t.is_file() => out.files.push(rel),
             Some(t) if t.is_symlink() && entry.path().is_dir() => out.dir_links.push(rel),
             Some(t) if t.is_symlink() && entry.path().is_file() => out.file_links.push(rel),
-            // Un dossier ordinaire est parcouru; un lien cassé ne mène à rien que Node ou Python
-            // puisse charger.
+            // An ordinary folder is walked; a broken link leads to nothing that Node or Python
+            // can load.
             _ => {}
         }
     }
@@ -303,7 +302,7 @@ fn extension(path: &str) -> &str {
         .map_or("", |(_, e)| e)
 }
 
-/// Le premier dossier du chemin que la découverte de `lang` écarte par son nom.
+/// The first folder of the path that `lang`'s discovery skips by name.
 fn skipped_prefix(lang: Lang, path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
     let dirs = parts.len().saturating_sub(1);
@@ -359,7 +358,7 @@ fn skipped_dirs(
         }
         per.entry(dir).or_default().push(path.clone());
     }
-    // Le dossier parent contient directement un fichier inventorié.
+    // The parent folder directly holds an inventoried file.
     let holds_source = |parent: &str| {
         sources
             .iter()
@@ -391,14 +390,14 @@ fn skipped_dirs(
     }
 }
 
-/// Les chaînes d'une valeur de `exports`, avec les conditions qu'elles traversent.
+/// The strings of an `exports` value, with the conditions they go through.
 fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::String(s) => out.push(s.clone()),
         serde_json::Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
         serde_json::Value::Object(map) => {
             for (key, v) in map {
-                // Les types ne s'exécutent pas.
+                // Types do not run.
                 if key != "types" {
                     strings(v, out);
                 }
@@ -408,7 +407,7 @@ fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-/// Le fichier source dont la cible compilée `target` vient, quand il est inventorié.
+/// Whether the source file the compiled `target` comes from is inventoried.
 fn inventoried(target: &str, sources: &HashSet<String>) -> bool {
     if sources.contains(target) {
         return true;
@@ -433,8 +432,8 @@ fn inventoried(target: &str, sources: &HashSet<String>) -> bool {
     })
 }
 
-/// Les cibles de chaque `package.json` (`bin`, `main`, `module`, `exports`) qu'aucun fichier
-/// inventorié ne couvre.
+/// The targets of each `package.json` (`bin`, `main`, `module`, `exports`) that no inventoried
+/// file covers.
 fn manifest_targets(
     root: &Path,
     workspace: &Workspace,
@@ -522,7 +521,7 @@ fn manifest_targets(
     }
 }
 
-/// Le dépôt déclare une commande dans un `package.json` (`bin`).
+/// Whether the repository declares a command in a `package.json` (`bin`).
 pub(super) fn declares_bin(root: &Path, workspace: &Workspace) -> bool {
     workspace.packages.iter().any(|package| {
         let manifest = crate::ts::discover::join(&package.dir, "package.json");

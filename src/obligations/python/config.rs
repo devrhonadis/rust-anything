@@ -1,10 +1,10 @@
-//! Les configurations de framework qui lisent l'environnement: `app.config.from_envvar(...)` et
-//! `from_prefixed_env(...)` de Flask, `starlette.config.Config`.
+//! Framework configurations that read the environment: `app.config.from_envvar(...)` and
+//! `from_prefixed_env(...)` of Flask, `starlette.config.Config`.
 //!
-//! `config = Config(".env", env_prefix="APP_")` puis `config("DEBUG", cast=bool)` lit
-//! `APP_DEBUG` dans l'environnement (et dans le fichier, sous le même nom). L'objet suivi est
-//! repéré avant le parcours, sans dépendre de l'ordre des instructions; un objet qui part ailleurs
-//! (argument, valeur de retour) laisse un site.
+//! `config = Config(".env", env_prefix="APP_")` then `config("DEBUG", cast=bool)` reads
+//! `APP_DEBUG` from the environment (and from the file, under the same name). The tracked object
+//! is spotted before the walk, without depending on the order of statements; an object that goes
+//! elsewhere (argument, return value) leaves a site.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +17,7 @@ use crate::obligations::Family;
 
 const NOT_LITERAL: &str = "environment variable name is not a string literal";
 
-/// Le préfixe d'un `Config` de Starlette: un littéral, ou le texte d'une expression calculée.
+/// The prefix of a Starlette `Config`: a literal, or the text of a computed expression.
 #[derive(Clone, Debug)]
 enum Prefix {
     Literal(String),
@@ -26,14 +26,14 @@ enum Prefix {
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Les variables qui portent un `starlette.config.Config`, par clé de portée.
+    /// The variables that hold a `starlette.config.Config`, by scope key.
     starlette: BTreeMap<String, Prefix>,
-    /// Les variables dont une sortie est déjà signalée.
+    /// The variables whose leak is already reported.
     escaped: BTreeSet<String>,
 }
 
 impl<'t> Ctx<'t> {
-    /// `Config(...)` de Starlette: le préfixe que l'objet ajoute aux noms.
+    /// Starlette's `Config(...)`: the prefix that the object adds to the names.
     fn starlette_config(&self, call: Node<'t>) -> Option<Prefix> {
         if call.kind() != "call" {
             return None;
@@ -45,7 +45,8 @@ impl<'t> Ctx<'t> {
         // `Config(env_file=None, environ=os.environ, env_prefix="", encoding="utf-8")`.
         let args = Args::read(call, self.source);
         if let Some(environ) = args.get(1, "environ") {
-            // Un dictionnaire donné à la place de l'environnement: ce n'est plus lui qu'on lit.
+            // A dictionary given in place of the environment: the environment is no longer what
+            // is read.
             return Some(Prefix::Computed(format!(
                 "environ={}",
                 clip(self.text(environ))
@@ -63,7 +64,7 @@ impl<'t> Ctx<'t> {
         })
     }
 
-    /// Repère, avant le parcours, les variables qui reçoivent un `Config` de Starlette.
+    /// Spots, before the walk, the variables that receive a Starlette `Config`.
     pub(super) fn read_configs(&mut self) {
         if !self.imports.has("starlette") {
             return;
@@ -89,13 +90,13 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les lectures de configuration d'un appel.
+    /// The configuration reads of a call.
     pub(super) fn config_call(&mut self, call: Node<'t>) {
         self.flask_config_call(call);
         self.starlette_config_call(call);
     }
 
-    /// `app.config.from_envvar("NAME")` et `app.config.from_prefixed_env(prefix="FLASK")`.
+    /// `app.config.from_envvar("NAME")` and `app.config.from_prefixed_env(prefix="FLASK")`.
     fn flask_config_call(&mut self, call: Node<'t>) {
         let Some((receiver, method)) = method_call(call, self.source) else {
             return;
@@ -103,7 +104,7 @@ impl<'t> Ctx<'t> {
         if !matches!(method.as_str(), "from_envvar" | "from_prefixed_env") {
             return;
         }
-        // Le receveur est un `.config`, ou le fichier importe Flask ou Quart (`cfg.from_envvar`).
+        // The receiver is a `.config`, or the file imports Flask or Quart (`cfg.from_envvar`).
         let config = receiver.kind() == "attribute"
             && receiver
                 .child_by_field_name("attribute")
@@ -115,8 +116,8 @@ impl<'t> Ctx<'t> {
         let args = Args::read(call, self.source);
         let at = line(call);
         if method == "from_envvar" {
-            // `from_envvar(variable_name, silent=False)`: la variable nomme un fichier de
-            // configuration.
+            // `from_envvar(variable_name, silent=False)`: the variable names a configuration
+            // file.
             match args
                 .get(0, "variable_name")
                 .and_then(|n| literal_string(n, self.source))
@@ -132,7 +133,7 @@ impl<'t> Ctx<'t> {
             }
             return;
         }
-        // `from_prefixed_env(prefix="FLASK")` lit toute variable qui commence par `<prefix>_`.
+        // `from_prefixed_env(prefix="FLASK")` reads every variable that starts with `<prefix>_`.
         let reason = match args.get(0, "prefix") {
             None => String::from("FLASK_"),
             Some(node) => match literal_string(node, self.source) {
@@ -152,7 +153,7 @@ impl<'t> Ctx<'t> {
         self.unresolved(Family::Env, at, reason);
     }
 
-    /// `config("NAME", cast=..., default=...)` et `config.get("NAME")` d'un `Config` suivi.
+    /// `config("NAME", cast=..., default=...)` and `config.get("NAME")` of a tracked `Config`.
     fn starlette_config_call(&mut self, call: Node<'t>) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -193,7 +194,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le préfixe du `Config` qu'une expression désigne: une variable suivie ou un appel direct.
+    /// The prefix of the `Config` that an expression stands for: a tracked variable or a direct
+    /// call.
     fn config_of(&self, node: Node<'t>) -> Option<Prefix> {
         if node.kind() == "call" {
             return self.starlette_config(node);
@@ -205,8 +207,8 @@ impl<'t> Ctx<'t> {
         self.config.starlette.get(&k).cloned()
     }
 
-    /// Un `Config` suivi utilisé autrement qu'appelé ou par `.get`: ce qu'on y lit ailleurs ne se
-    /// voit pas. Un site par variable.
+    /// A tracked `Config` used other than by calling it or through `.get`: what is read from it
+    /// elsewhere cannot be seen. One site per variable.
     pub(super) fn config_finish(&mut self) {
         if self.config.starlette.is_empty() {
             return;
@@ -234,7 +236,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// L'identifiant est appelé, lu par `.get`, ou affecté.
+    /// The identifier is called, read through `.get`, or assigned.
     fn config_read_here(&self, node: Node<'t>) -> bool {
         let Some(parent) = node.parent() else {
             return true;
@@ -256,7 +258,7 @@ impl<'t> Ctx<'t> {
                                 .is_some_and(|f| f.id() == parent.id())
                     })
             }
-            // Le nom d'un attribut (`x.config`), d'un mot-clé ou d'une définition.
+            // The name of an attribute (`x.config`), of a keyword or of a definition.
             "attribute" => true,
             "keyword_argument" | "function_definition" | "class_definition" => is("name"),
             "assignment" => is("left"),

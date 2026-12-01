@@ -1,10 +1,10 @@
-//! `obligations fallbacks`: le journal que le front door écrit, classé entrée par entrée, rangé par
-//! `--write`, et ce que le fichier rangé bloque dans `standing` et dans `lift`.
+//! `obligations fallbacks`: the journal the front door writes, sorted entry by entry, stored by
+//! `--write`, and what the stored file blocks in `standing` and in `lift`.
 //!
-//! Chaque test monte un petit dépôt dans un dossier temporaire, copié d'un fixture `obligations-*`,
-//! avec l'état du front door écrit à la main (le genre de l'application) et des cas enregistrés à
-//! la main: les règles se testent sans le front door ni les enregistreurs. Le front door réel est
-//! dans `obligations_fallbacks_door.rs`.
+//! Each test builds a small repository in a temporary folder, copied from an `obligations-*`
+//! fixture, with the front door's state written by hand (the kind of the application) and recorded
+//! cases written by hand: the rules are tested without the front door or the recorders. The real
+//! front door is in `obligations_fallbacks_door.rs`.
 
 mod common;
 
@@ -58,7 +58,7 @@ fn get(root: &Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).unwrap()
 }
 
-/// Une copie du fixture `obligations-<nom>`, avec l'état du front door du genre `kind`.
+/// A copy of the `obligations-<name>` fixture, with the front door's state of kind `kind`.
 fn repo(name: &str, kind: &str, tag: &str) -> PathBuf {
     let root = scratch(tag);
     copy_dir(&fixture(&format!("obligations-{name}")), &root);
@@ -76,8 +76,8 @@ fn cli_repo(tag: &str) -> PathBuf {
 
 fn http_repo(tag: &str) -> PathBuf {
     let root = repo("ts-server", "http", tag);
-    // Des routes toutes littérales: la famille des routes est lue en entier, ce que le fixture
-    // (un préfixe pris dans l'environnement) ne permet pas.
+    // Only literal routes: the routes family is read in full, which the fixture (a prefix taken
+    // from the environment) does not allow.
     put(
         &root,
         "src/server.ts",
@@ -102,7 +102,7 @@ app.listen(3000);
     root
 }
 
-/// Un cas CLI enregistré, tel que `app record` l'écrit (sortie 0).
+/// A recorded CLI case, as `app record` writes it (exit 0).
 fn cli_case(root: &Path, name: &str, args: &[&str]) {
     let list: Vec<String> = args
         .iter()
@@ -115,7 +115,7 @@ fn cli_case(root: &Path, name: &str, args: &[&str]) {
     );
 }
 
-/// Un cas HTTP enregistré, tel que `app record --http` l'écrit.
+/// A recorded HTTP case, as `app record --http` writes it.
 fn http_case(root: &Path, name: &str, method: &str, path: &str, status: u16) {
     put(
         root,
@@ -128,7 +128,7 @@ fn http_case(root: &Path, name: &str, method: &str, path: &str, status: u16) {
     );
 }
 
-/// FNV-1a 64, écrit ici une seconde fois: le test ne dépend pas de la fonction qu'il juge.
+/// FNV-1a 64, written a second time here: the test does not depend on the function it judges.
 fn fnv(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
@@ -183,8 +183,8 @@ fn report(root: &Path, journals: &[PathBuf]) -> FallbacksReport {
     fallbacks(root, journals, false, None).unwrap()
 }
 
-/// Lève tout ce qui n'a pas de cas et atteste chaque famille: le dépôt est décidé, sauf les
-/// fallbacks qu'on ajoute ensuite.
+/// Waives everything that has no case and attests every family: the repository is decided, except
+/// the fallbacks added afterwards.
 fn decide(root: &Path) {
     common::decide_obligations(root);
 }
@@ -217,7 +217,7 @@ fn stored_lines(root: &Path) -> Vec<Value> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Le journal est lu strictement.
+// The journal is read strictly.
 
 #[test]
 fn every_fault_of_every_journal_is_listed_at_once_and_nothing_is_applied() {
@@ -283,17 +283,17 @@ fn a_journal_that_is_not_a_regular_file_or_too_big_or_missing_is_refused() {
     assert!(message.contains("not a regular file"), "{message}");
     let message = err(fallbacks(&root, &[root.join("absent.jsonl")], false, None));
     assert!(message.contains("absent.jsonl"), "{message}");
-    // Plus de 16 MiB: pas lu, sans le lire.
+    // Over 16 MiB: not read, and without reading it.
     let big = root.join("big.jsonl");
     let file = std::fs::File::create(&big).unwrap();
     file.set_len(17 * 1024 * 1024).unwrap();
     drop(file);
     let message = err(fallbacks(&root, &[big], false, None));
     assert!(message.contains("16 MiB"), "{message}");
-    // Sans journal: rien à lire.
+    // No journal: nothing to read.
     let message = err(fallbacks(&root, &[], false, None));
     assert!(message.contains("nothing to read"), "{message}");
-    // Un journal qui n'est pas du texte.
+    // A journal that is not text.
     let binary = root.join("binary.jsonl");
     std::fs::write(&binary, [0xff, 0xfe, b'\n']).unwrap();
     let message = err(fallbacks(&root, &[binary], false, None));
@@ -315,7 +315,7 @@ fn a_line_of_the_other_kind_and_a_library_are_refused() {
     let message = err(fallbacks(&lib, &[j], false, None));
     assert!(message.contains("library"), "{message}");
 
-    // Sans front door: rien à lire.
+    // No front door: nothing to read.
     let none = scratch("kind-none");
     copy_dir(&fixture("obligations-ts-cli"), &none);
     let j = journal(&none, "j.jsonl", &[cli_line(&["a"], 0, None)]);
@@ -326,7 +326,7 @@ fn a_line_of_the_other_kind_and_a_library_are_refused() {
 #[test]
 fn a_journal_that_reached_its_bound_and_the_skipped_lines_are_warned_about() {
     let root = cli_repo("warn");
-    // Un journal d'un mégaoctet de lignes valides, puis une ligne sautée.
+    // A journal of one megabyte of valid lines, then a skipped line.
     let line = cli_line(&["build", "--out", "d"], 0, None);
     let mut text = String::new();
     while text.len() < 1024 * 1024 {
@@ -355,9 +355,9 @@ fn a_journal_that_reached_its_bound_and_the_skipped_lines_are_warned_about() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Le tri.
+// The sorting.
 
-/// Un dépôt CLI avec un cas enregistré et un journal qui a une entrée de chaque classe.
+/// A CLI repository with one recorded case and a journal that has one entry of each class.
 fn sorted_cli(tag: &str) -> (PathBuf, PathBuf) {
     let root = cli_repo(tag);
     cli_case(&root, "c-serve", &["serve", "dir"]);
@@ -365,11 +365,11 @@ fn sorted_cli(tag: &str) -> (PathBuf, PathBuf) {
         &root,
         "j.jsonl",
         &[
-            cli_line(&["serve", "dir"], 0, None),        // déjà enregistrée
-            cli_line(&["build", "--out", "d"], 0, None), // expliquée, et couvre une obligation
-            cli_line(&["nope"], 0, None),                // hors du registre
-            cli_line(&["build", "--bogus"], 2, None),    // refusée par l'original
-            cli_line(&["nope"], 0, None),                // la même, deux fois
+            cli_line(&["serve", "dir"], 0, None),        // already recorded
+            cli_line(&["build", "--out", "d"], 0, None), // explained, and covers an obligation
+            cli_line(&["nope"], 0, None),                // outside the registry
+            cli_line(&["build", "--bogus"], 2, None),    // refused by the original
+            cli_line(&["nope"], 0, None),                // the same one, twice
         ],
     );
     (root, j)
@@ -392,7 +392,7 @@ fn each_entry_is_sorted_refusal_first_and_the_same_line_twice_counts_once() {
         r.outside[0].id
     );
     assert_eq!(r.outside[0].id.len(), "fallback:cli#".len() + 16);
-    // `build --out d` est lue par le registre et fait passer `build` à `matched`.
+    // `build --out d` is read by the registry and moves `build` to `matched`.
     assert_eq!(r.candidates.len() + r.explained, 1, "{r:#?}");
     assert_eq!(r.candidates.len(), 1, "{r:#?}");
     assert!(
@@ -400,7 +400,7 @@ fn each_entry_is_sorted_refusal_first_and_the_same_line_twice_counts_once() {
         "{:?}",
         r.candidates[0]
     );
-    // Rien n'a été écrit sans demande.
+    // Nothing was written without being asked.
     assert!(!root.join(FALLBACKS_FILE).exists());
 }
 
@@ -440,8 +440,8 @@ fn an_entry_with_a_stdin_is_recorded_only_by_a_case_with_the_same_stdin() {
         (1, 0, 0),
         "{r:#?}"
     );
-    // Un autre stdin: pas enregistrée. Les arguments sont ceux d'une commande que le registre
-    // lit, donc expliquée (et non dehors): c'est le stdin qui sépare les deux.
+    // Another stdin: not recorded. The arguments are those of a command the registry reads, so
+    // explained (and not outside): the stdin is what separates the two.
     let r = report(&root, &[journal(&root, "b.jsonl", &[other])]);
     assert_eq!(r.recorded, 0, "{r:#?}");
     assert_eq!(
@@ -449,7 +449,7 @@ fn an_entry_with_a_stdin_is_recorded_only_by_a_case_with_the_same_stdin() {
         1,
         "{r:#?}"
     );
-    // Un stdin vide n'est pas le stdin de `hello`.
+    // An empty stdin is not the stdin of `hello`.
     let empty = cli_line(&["build"], 0, Some(b""));
     let r = report(&root, &[journal(&root, "c.jsonl", &[empty])]);
     assert_eq!(r.recorded, 0, "{r:#?}");
@@ -459,8 +459,8 @@ fn an_entry_with_a_stdin_is_recorded_only_by_a_case_with_the_same_stdin() {
 fn a_lossy_entry_is_never_recorded_and_can_only_be_waived() {
     let root = cli_repo("lossy");
     cli_case(&root, "c-nope", &["nope"]);
-    // Les arguments de la ligne sont ceux d'un cas enregistré, mais `lossy` dit qu'ils ne sont
-    // pas ce qui a tourné.
+    // The arguments of the line are those of a recorded case, but `lossy` says they are not what
+    // ran.
     let line = "{\"v\":1,\"kind\":\"cli\",\"args\":[\"nope\"],\"lossy\":true,\"status\":0}";
     let j = journal(&root, "j.jsonl", &[line.to_string()]);
     let r = report(&root, std::slice::from_ref(&j));
@@ -472,7 +472,7 @@ fn a_lossy_entry_is_never_recorded_and_can_only_be_waived() {
         r.outside[0].note
     );
 
-    // `--inputs` ne l'écrit pas, et dit pourquoi.
+    // `--inputs` does not write it, and says why.
     let inputs = root.join("inputs.jsonl");
     let r = fallbacks(&root, &[j], true, Some(&inputs)).unwrap();
     let i = r.inputs.expect("inputs report");
@@ -481,9 +481,10 @@ fn a_lossy_entry_is_never_recorded_and_can_only_be_waived() {
     assert!(i.not_written[0].why.contains("not UTF-8"));
     assert!(!inputs.exists(), "nothing to write");
 
-    // Rangée, elle bloque malgré le cas, et seule une levée la fait passer.
+    // Stored, it blocks despite the case, and only a waiver lets it through.
     decide(&root);
-    // `decide` lève aussi les fallbacks: on regarde avant.
+    // `decide` waives the fallbacks too: the blocker is checked in a second repository, before
+    // any waiver.
     let root2 = cli_repo("lossy-2");
     cli_case(&root2, "c-nope", &["nope"]);
     put(&root2, FALLBACKS_FILE, &format!("{line}\n"));
@@ -505,12 +506,12 @@ fn an_http_request_is_sorted_by_method_path_and_body() {
         &root,
         "j.jsonl",
         &[
-            http_line("GET", "/health", Some(200), None), // enregistrée
-            http_line("POST", "/users", Some(201), Some(b"{\"n\":1}")), // expliquée
-            http_line("GET", "/users/7", Some(200), None), // expliquée
-            http_line("GET", "/nothing/here", Some(200), None), // hors du registre
-            http_line("GET", "/users/9", Some(404), None), // refusée
-            http_line("GET", "/slow", None, None),        // l'original n'a pas répondu
+            http_line("GET", "/health", Some(200), None), // recorded
+            http_line("POST", "/users", Some(201), Some(b"{\"n\":1}")), // explained
+            http_line("GET", "/users/7", Some(200), None), // explained
+            http_line("GET", "/nothing/here", Some(200), None), // outside the registry
+            http_line("GET", "/users/9", Some(404), None), // refused
+            http_line("GET", "/slow", None, None),        // the original did not answer
         ],
     );
     let r = report(&root, &[j]);
@@ -523,7 +524,7 @@ fn an_http_request_is_sorted_by_method_path_and_body() {
     assert!(r.outside[0].id.starts_with("fallback:http#"));
     assert_eq!(r.candidates.len() + r.explained, 2, "{r:#?}");
 
-    // Le même chemin avec un corps que le cas n'a pas n'est pas enregistré.
+    // The same path with a body the case does not have is not recorded.
     let j = journal(
         &root,
         "j2.jsonl",
@@ -549,7 +550,7 @@ fn write_merges_sorts_and_dedupes_the_entries_outside_the_registry() {
             cli_line(&["refused"], 3, None),
         ],
     );
-    // Sans `--write`, rien.
+    // Without `--write`, nothing.
     let r = fallbacks(&root, std::slice::from_ref(&a), false, None).unwrap();
     assert!(r.stored.is_none());
     assert!(!root.join(FALLBACKS_FILE).exists());
@@ -567,7 +568,7 @@ fn write_merges_sorts_and_dedupes_the_entries_outside_the_registry() {
     let mut sorted = order.clone();
     sorted.sort();
     assert_eq!(order, sorted, "the file is sorted");
-    // Seule l'identité et le statut: pas de chemin de journal, pas de date.
+    // Only the identity and the status: no journal path, no date.
     for l in &lines {
         let keys: Vec<&String> = l.as_object().unwrap().keys().collect();
         assert!(
@@ -577,7 +578,7 @@ fn write_merges_sorts_and_dedupes_the_entries_outside_the_registry() {
         );
     }
 
-    // Une seconde fois, avec un journal qui répète une entrée et en apporte une: fusion.
+    // A second time, with a journal that repeats one entry and brings one: merge.
     let b = journal(
         &root,
         "b.jsonl",
@@ -596,12 +597,12 @@ fn write_merges_sorts_and_dedupes_the_entries_outside_the_registry() {
     assert_eq!(args.len(), 3);
     assert!(args.contains(&"alpha".to_string()) && args.contains(&"middle".to_string()));
 
-    // Une troisième fois: rien de neuf, le fichier n'est pas réécrit.
+    // A third time: nothing new, the file is not rewritten.
     let before = get(&root, FALLBACKS_FILE);
     let r = fallbacks(&root, &[a, b], true, None).unwrap();
     assert_eq!(r.stored.map(|s| (s.added, s.total)), Some((0, 3)));
     assert_eq!(get(&root, FALLBACKS_FILE), before);
-    // Aucun fichier temporaire ne reste à côté.
+    // No temporary file is left next to it.
     let names: Vec<String> = std::fs::read_dir(root.join("rust"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -647,7 +648,7 @@ fn write_refuses_a_stored_file_that_is_a_link_going_outside_the_repository() {
         "nothing went through the link"
     );
 
-    // Un dossier `rust/` qui est un lien: pareil.
+    // A `rust/` folder that is a link: the same.
     let root = cli_repo("link-dir");
     let real = scratch("link-dir-real");
     std::fs::create_dir_all(real.join("app")).unwrap();
@@ -687,7 +688,7 @@ fn inputs_are_the_lines_app_record_reads_and_a_stdin_is_listed_to_be_added_by_ha
     std::fs::create_dir_all(inputs.parent().unwrap()).unwrap();
     let r = fallbacks(&root, &[j], false, Some(&inputs)).unwrap();
     let i = r.inputs.clone().expect("inputs report");
-    // `nope`, `words`, `empty` (hors du registre) et `build --out d` (couvre une obligation).
+    // `nope`, `words`, `empty` (outside the registry) and `build --out d` (covers an obligation).
     assert_eq!(i.written, 4, "{i:#?}");
     assert_eq!(i.by_hand.len(), 1, "{i:#?}");
     assert!(
@@ -721,7 +722,7 @@ fn inputs_are_the_lines_app_record_reads_and_a_stdin_is_listed_to_be_added_by_ha
             .any(|l| l["args"] == json!(["nope", "say \"hi\""])),
         "{text}"
     );
-    // Le nom est l'empreinte de l'identifiant.
+    // The name is the digest of the id.
     let outside = &r
         .outside
         .iter()
@@ -735,7 +736,7 @@ fn inputs_are_the_lines_app_record_reads_and_a_stdin_is_listed_to_be_added_by_ha
             .any(|l| l["name"] == format!("fallback-{digest}")),
         "{outside}: {text}"
     );
-    // Ce que `app record` ne lit pas n'y est pas: la ligne refusée par l'original.
+    // What `app record` does not read is not there: the line refused by the original.
     assert!(!text.contains("refused"), "{text}");
     let message = rust_anything::obligations::standing::fallbacks_text(&r);
     assert!(message.contains("app record --inputs"), "{message}");
@@ -784,9 +785,10 @@ fn http_inputs_hold_the_method_and_the_path_and_a_body_is_listed_by_hand() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ce que le fichier rangé bloque.
+// What the stored file blocks.
 
-/// Un dépôt décidé, où `--write` range `nope` (hors du registre) et `build --out d` n'est rien.
+/// A decided repository, where `--write` stores `nope` (outside the registry) and `build --out d`
+/// is nothing.
 fn blocked(tag: &str) -> (PathBuf, String) {
     let root = cli_repo(tag);
     decide(&root);
@@ -824,7 +826,7 @@ fn a_stored_entry_blocks_standing_and_is_the_fourth_line_of_lift() {
     let json = serde_json::to_value(&s).unwrap();
     assert_eq!(json["blocking"]["fallbacks"][0]["id"], id);
 
-    // Sur un dépôt où le reste bloque aussi, c'est la dernière ligne, après les trois autres.
+    // In a repository where the rest blocks too, it is the last line, after the other three.
     let raw = cli_repo("blocks-all");
     put(&raw, FALLBACKS_FILE, &get(&root, FALLBACKS_FILE));
     let s = standing(&raw).unwrap();
@@ -860,7 +862,7 @@ fn the_first_way_out_is_a_recorded_case_with_the_same_arguments() {
         "{:?}",
         s.notes
     );
-    // Les mêmes arguments avec un autre mot ne suffisent pas.
+    // The same arguments with another word are not enough.
     let (root, _) = blocked("out-recorded-near");
     cli_case(&root, "c-near", &["nope", "extra"]);
     assert!(standing(&root).unwrap().blocks());
@@ -886,7 +888,7 @@ fn a_recorded_case_that_failed_does_not_record_the_entry() {
 fn the_second_way_out_is_the_registry_explaining_the_entry_and_it_says_so() {
     let root = cli_repo("out-explained");
     decide(&root);
-    // Un fichier rangé à la main avec une ligne que le registre lit.
+    // A file stored by hand with a line the registry reads.
     put(
         &root,
         FALLBACKS_FILE,
@@ -918,7 +920,7 @@ fn the_third_way_out_is_waive_and_it_writes_an_adr_and_refuses_what_does_not_blo
     );
     assert!(adr.contains("fallback"), "{adr}");
 
-    // Une entrée qui ne bloque pas ne se lève pas: rien n'est écrit.
+    // An entry that does not block is not waived: nothing is written.
     let root = cli_repo("out-waive-refused");
     decide(&root);
     put(
@@ -1004,10 +1006,10 @@ fn an_entry_with_another_stdin_than_the_recorded_case_still_blocks() {
     put(&root, "rust/app-cases/c-nope.stdin", "input B\n");
     let s = standing(&root).unwrap();
     assert_eq!(s.blocking.fallbacks.len(), 1, "{s:#?}");
-    // Le même stdin lève le blocage.
+    // The same stdin lifts the blocker.
     put(&root, "rust/app-cases/c-nope.stdin", "input A\n");
     assert!(!standing(&root).unwrap().blocks());
-    // Une entrée sans stdin (le terminal) se contente des arguments.
+    // An entry without stdin (the terminal) makes do with the arguments.
     put(
         &root,
         FALLBACKS_FILE,
@@ -1021,7 +1023,8 @@ fn an_entry_with_another_stdin_than_the_recorded_case_still_blocks() {
 fn a_stored_entry_the_original_refused_still_blocks_because_a_hand_may_have_written_it() {
     let root = cli_repo("stored-refused");
     decide(&root);
-    // Le journal aurait compté cette ligne comme refusée; rangée, elle n'est plus jugée par son statut.
+    // The journal would have counted this line as refused; stored, it is no longer judged by its
+    // status.
     put(
         &root,
         FALLBACKS_FILE,
@@ -1055,7 +1058,7 @@ fn an_invalid_stored_file_is_an_error_that_lift_reports_as_not_checked() {
             "{message}"
         );
     }
-    // Les autres commandes qui lisent l'état ne disent pas « rien ne bloque » non plus.
+    // The other commands that read the state do not say "nothing blocks" either.
     let o = run(&["obligations", root.to_str().unwrap(), "--check"]);
     assert!(!o.status.success(), "{}", out(&o));
     assert!(
@@ -1088,7 +1091,7 @@ fn a_stored_file_that_is_a_folder_is_not_read_as_empty() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// HTTP, et le binaire.
+// HTTP, and the binary.
 
 #[test]
 fn an_http_entry_outside_the_registry_blocks_and_a_recorded_request_lifts_it() {
@@ -1112,7 +1115,7 @@ fn an_http_entry_outside_the_registry_blocks_and_a_recorded_request_lifts_it() {
     assert_eq!(s.blocking.fallbacks[0].entry, "GET /nothing/here");
     http_case(&root, "h-nothing", "GET", "/nothing/here", 200);
     assert!(!standing(&root).unwrap().blocks());
-    // Un cas qui répond 404 n'enregistre pas ce que l'original a servi en 200.
+    // A case that answers 404 does not record what the original served as 200.
     let root = http_repo("http-blocks-404");
     decide(&root);
     put(
@@ -1175,7 +1178,7 @@ fn the_binary_prints_the_report_as_json_and_the_text_and_refuses_a_bad_journal()
         out(&o)
     );
 
-    // `--check` le montre, et `waive` lève par l'identifiant.
+    // `--check` shows it, and `waive` waives it by id.
     let o = run(&["obligations", root.to_str().unwrap(), "--check"]);
     assert!(out(&o).contains("fallback:cli#"), "{}", out(&o));
     let id = stored_id(&root);
@@ -1207,8 +1210,8 @@ fn stored_id(root: &Path) -> String {
 
 #[test]
 fn a_route_family_that_is_only_partly_read_explains_nothing() {
-    // Le fixture prend un préfixe dans l'environnement: la famille est partielle, et dans le doute
-    // aucune requête n'est expliquée, même `GET /health` que le source déclare.
+    // The fixture takes a prefix from the environment: the family is partial, and when in doubt no
+    // request is explained, not even `GET /health`, which the source declares.
     let root = repo("ts-server", "http", "http-partial");
     let j = journal(
         &root,
@@ -1232,11 +1235,11 @@ fn a_route_family_that_is_only_partly_read_explains_nothing() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ce dont on ne sait que la taille: une ligne `skipped` et un journal plein bloquent.
+// What is known only by its size: a `skipped` line and a full journal block.
 
 const SKIPPED: &str = "{\"v\":1,\"kind\":\"skipped\",\"bytes\":70000,\"fnv\":\"af63dc4c8601ec8c\"}";
 
-/// Un journal de plus d'un mégaoctet de lignes valides: le front door a cessé d'écrire.
+/// A journal of more than one megabyte of valid lines: the front door stopped writing.
 fn full_journal(root: &Path, line: &str) -> PathBuf {
     let mut text = String::new();
     while text.len() < 1024 * 1024 {
@@ -1248,7 +1251,7 @@ fn full_journal(root: &Path, line: &str) -> PathBuf {
     path
 }
 
-/// L'entrée dont le genre est `kind` parmi celles qui bloquent, pour ce dépôt.
+/// The entry of kind `kind` among those that block, for this repository.
 fn blocking_of(root: &Path, kind: &str) -> Vec<rust_anything::obligations::standing::FallbackItem> {
     standing(root)
         .unwrap()
@@ -1274,14 +1277,14 @@ fn a_skipped_line_blocks_is_never_recorded_or_explained_and_only_a_waiver_lifts_
     let id = r.outside[0].id.clone();
     assert!(id.starts_with("fallback:skipped#"), "{id}");
     assert!(r.outside[0].note.contains("fresh journal"), "{r:#?}");
-    // Rangée avec sa taille, et rien d'autre.
+    // Stored with its size, and nothing else.
     let lines = stored_lines(&root);
     assert_eq!(
         lines,
         [json!({"v": 1, "kind": "skipped", "bytes": 70000, "fnv": "af63dc4c8601ec8c"})]
     );
 
-    // Elle bloque `standing` et `lift`, et dit quoi faire.
+    // It blocks `standing` and `lift`, and says what to do.
     let s = standing(&root).unwrap();
     assert!(s.blocks(), "{s:#?}");
     let items = blocking_of(&root, "skipped");
@@ -1296,13 +1299,13 @@ fn a_skipped_line_blocks_is_never_recorded_or_explained_and_only_a_waiver_lifts_
     let json = serde_json::to_value(&s).unwrap();
     assert_eq!(json["blocking"]["fallbacks"][0]["kind"], "skipped");
 
-    // Aucun cas, aucune règle du registre ne l'enregistre ni ne l'explique: ni les arguments
-    // d'une commande que le registre lit, ni un cas de n'importe quelle forme.
+    // No case and no rule of the registry records or explains it: neither the arguments of a
+    // command the registry reads, nor a case of any shape.
     cli_case(&root, "c-any", &["build", "--out", "d"]);
     http_case(&root, "h-any", "GET", "/health", 200);
     assert!(standing(&root).unwrap().blocks());
 
-    // Seule une levée la fait passer.
+    // Only a waiver lets it through.
     waive(&root, std::slice::from_ref(&id), "a fixture's long line").unwrap();
     let after = standing(&root).unwrap();
     assert!(!after.blocks(), "{after:#?}");
@@ -1347,7 +1350,7 @@ fn a_journal_that_reached_its_bound_leaves_a_truncated_entry_that_blocks_until_i
             .iter()
             .any(|l| l.contains(&id) && l.contains("fresh journal"))
     );
-    // Un cas qui a les mêmes arguments que la ligne répétée n'efface pas ce qui manque après.
+    // A case with the same arguments as the repeated line does not erase what is missing after.
     cli_case(&root, "c-build", &["build", "--out", "d"]);
     assert!(!blocking_of(&root, "truncated").is_empty());
     waive(
@@ -1407,7 +1410,7 @@ fn a_stored_file_accepts_skipped_and_truncated_lines_and_a_journal_refuses_a_tru
             2,
             "{kind}"
         );
-        // Dans un journal, `truncated` n'est écrit par personne: c'est une faute.
+        // In a journal, nobody writes `truncated`: it is a fault.
         let j = journal(
             &root,
             "j.jsonl",
@@ -1435,9 +1438,10 @@ fn inputs_do_not_write_a_skipped_or_truncated_entry_and_say_why() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `--inputs` crée un fichier: il n'en remplace pas un, il ne crée pas de dossier.
+// `--inputs` creates a file: it does not replace one, and it does not create a folder.
 
-/// Un journal avec une entrée qu'`--inputs` écrit (hors du registre) et un dépôt décidé.
+/// A journal with one entry that `--inputs` writes (outside the registry) and a decided
+/// repository.
 fn writable(tag: &str) -> (PathBuf, PathBuf) {
     let root = cli_repo(tag);
     let j = journal(&root, "j.jsonl", &[cli_line(&["nope"], 0, None)]);
@@ -1460,9 +1464,9 @@ fn an_inputs_target_that_exists_is_never_replaced() {
         "{message}"
     );
     assert_eq!(get(&root, "src/cli.ts"), "the source\n");
-    // Rien n'a été rangé non plus: la cible se juge avant toute écriture.
+    // Nothing was stored either: the target is judged before any write.
     assert!(!root.join(FALLBACKS_FILE).exists());
-    // Un lien (même pendant) existe aussi: il n'est pas suivi.
+    // A link (even a dangling one) exists too: it is not followed.
     #[cfg(unix)]
     {
         let link = root.join("link.jsonl");
@@ -1486,7 +1490,7 @@ fn an_inputs_target_in_a_folder_that_does_not_exist_makes_no_folder() {
 #[test]
 fn with_nothing_to_write_no_file_is_created_and_the_report_does_not_name_one() {
     let root = cli_repo("inputs-nothing");
-    // Une entrée refusée par l'original: rien à enregistrer.
+    // An entry refused by the original: nothing to record.
     let j = journal(&root, "j.jsonl", &[cli_line(&["nope"], 2, None)]);
     let inputs = root.join("inputs.jsonl");
     let r = fallbacks(&root, &[j], false, Some(&inputs)).unwrap();
@@ -1498,7 +1502,7 @@ fn with_nothing_to_write_no_file_is_created_and_the_report_does_not_name_one() {
     assert!(!text.contains("inputs.jsonl"), "{text}");
     let json = serde_json::to_value(&r).unwrap();
     assert!(json["inputs"].get("path").is_none(), "{json}");
-    // Une cible qui existe, quand il n'y a rien à y écrire, ne gêne pas.
+    // A target that exists, when there is nothing to write to it, is no problem.
     std::fs::write(&inputs, "mine\n").unwrap();
     let r = fallbacks(
         &root,
@@ -1526,7 +1530,7 @@ fn the_inputs_file_that_is_written_is_new_and_named_in_the_report() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Les avertissements sont dans le JSON, et quand `--inputs` écrit.
+// Warnings are in the JSON, and when `--inputs` writes.
 
 const REVIEW: &str = "review them before committing";
 
@@ -1551,7 +1555,7 @@ fn the_review_warning_is_in_the_json_and_when_inputs_writes_and_only_when_someth
         root.to_str().unwrap(),
         "--json",
     ];
-    // Rien n'est écrit: pas d'avertissement.
+    // Nothing is written: no warning.
     let o = run(&base);
     assert!(o.status.success(), "{}", out(&o));
     assert!(
@@ -1559,7 +1563,7 @@ fn the_review_warning_is_in_the_json_and_when_inputs_writes_and_only_when_someth
         "{:?}",
         warnings_of(&o)
     );
-    // `--inputs` écrit, sans `--write`.
+    // `--inputs` writes, without `--write`.
     let inputs = root.join("i.jsonl");
     let mut args = base.to_vec();
     args.extend(["--inputs", inputs.to_str().unwrap()]);
@@ -1570,7 +1574,7 @@ fn the_review_warning_is_in_the_json_and_when_inputs_writes_and_only_when_someth
         "{}",
         out(&o)
     );
-    // `--write` range quelque chose.
+    // `--write` stores something.
     let mut args = base.to_vec();
     args.push("--write");
     let o = run(&args);
@@ -1580,14 +1584,14 @@ fn the_review_warning_is_in_the_json_and_when_inputs_writes_and_only_when_someth
         "{}",
         out(&o)
     );
-    // `--write` une seconde fois: rien de neuf, rien d'écrit, pas d'avertissement.
+    // `--write` a second time: nothing new, nothing written, no warning.
     let o = run(&args);
     assert!(o.status.success(), "{}", out(&o));
     assert!(warnings_of(&o).iter().all(|w| !w.contains(REVIEW)));
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ce qui enregistre une entrée.
+// What records an entry.
 
 #[test]
 fn a_case_that_adds_environment_variables_does_not_record_the_entry() {
@@ -1600,7 +1604,7 @@ fn a_case_that_adds_environment_variables_does_not_record_the_entry() {
     );
     let r = report(&root, std::slice::from_ref(&j));
     assert_eq!((r.recorded, r.outside.len()), (0, 1), "{r:#?}");
-    // Le même cas sans variable l'enregistre.
+    // The same case without the variable records it.
     put(&root, "rust/app-cases/c-env.toml", "args = [\"nope\"]\n");
     let r = report(&root, &[j]);
     assert_eq!((r.recorded, r.outside.len()), (1, 0), "{r:#?}");
@@ -1621,7 +1625,7 @@ fn a_recorded_request_with_a_body_does_not_record_an_entry_without_one() {
     );
     let r = report(&root, &[j]);
     assert_eq!((r.recorded, r.outside.len()), (0, 1), "{r:#?}");
-    // Avec le même corps de part et d'autre, elle est enregistrée.
+    // With the same body on both sides, it is recorded.
     let j = journal(
         &root,
         "k.jsonl",
@@ -1636,9 +1640,9 @@ fn a_recorded_request_with_a_body_does_not_record_an_entry_without_one() {
     assert_eq!((r.recorded, r.outside.len()), (1, 0), "{r:#?}");
 }
 
-/// Un cas dit aussi son corps en base64 (`body_base64`: des octets qui ne sont pas de l'UTF-8) ou
-/// par un fichier (`body_file`, dans un cas écrit à la main). Un tel cas envoie un corps: lu comme
-/// « sans corps », il enregistrait un repli qui n'en a pas.
+/// A case also states its body as base64 (`body_base64`: bytes that are not UTF-8) or by a file
+/// (`body_file`, in a case written by hand). Such a case sends a body: read as "no body", it
+/// recorded a fallback that has none.
 #[test]
 fn a_recorded_request_with_a_base64_or_a_file_body_does_not_record_an_entry_without_one() {
     let root = http_repo("body-other-forms");
@@ -1652,7 +1656,7 @@ fn a_recorded_request_with_a_base64_or_a_file_body_does_not_record_an_entry_with
         (r.recorded, r.outside.len())
     };
     let line = |body: Option<&[u8]>| http_line("POST", "/nothing/here", Some(200), body);
-    // 0xff 0xfe 0x00 0x01 n'est pas de l'UTF-8: `app record` l'écrit en base64 (`//4AAQ==`).
+    // 0xff 0xfe 0x00 0x01 is not UTF-8: `app record` writes it as base64 (`//4AAQ==`).
     let raw: &[u8] = &[0xff, 0xfe, 0x00, 0x01];
     let without = journal(&root, "none.jsonl", &[line(None)]);
     let same = journal(&root, "same.jsonl", &[line(Some(raw))]);
@@ -1669,8 +1673,8 @@ fn a_recorded_request_with_a_base64_or_a_file_body_does_not_record_an_entry_with
     assert_eq!(counts(&other), (0, 1), "other bytes are another request");
     assert_eq!(counts(&same), (1, 0), "the same bytes are the same request");
 
-    // Un corps que le haut du cas ne donne pas n'est celui d'aucun repli: ni « sans corps », ni
-    // les octets du fichier, que cette lecture n'ouvre pas.
+    // A body that the case's header does not give is the body of no fallback: neither "no
+    // body" nor the bytes of the file, which this read does not open.
     put(&root, "rust/app-cases/http/payload.txt", "payload");
     for unread in [
         "body_file = \"payload.txt\"",
@@ -1683,7 +1687,7 @@ fn a_recorded_request_with_a_base64_or_a_file_body_does_not_record_an_entry_with
         assert_eq!(counts(&text), (0, 1), "{unread}");
     }
 
-    // Un corps vide vaut aucun corps, dans les deux écritures.
+    // An empty body is the same as no body, in both spellings.
     for empty in ["body = \"\"", "body_base64 = \"\""] {
         put(&root, toml, &case(empty));
         assert_eq!(counts(&without), (1, 0), "{empty}");
@@ -1691,7 +1695,7 @@ fn a_recorded_request_with_a_base64_or_a_file_body_does_not_record_an_entry_with
 }
 
 // ---------------------------------------------------------------------------------------------
-// Une taille n'identifie pas: ce qui n'a pas été écrit est identifié par son empreinte aussi.
+// A size does not identify: what was not written is identified by its digest too.
 
 fn skipped_line(bytes: u64, fnv: &str) -> String {
     format!("{{\"v\":1,\"kind\":\"skipped\",\"bytes\":{bytes},\"fnv\":\"{fnv}\"}}")
@@ -1707,7 +1711,7 @@ fn a_waiver_of_a_skipped_line_does_not_cover_another_one_of_the_same_size() {
     waive(&root, std::slice::from_ref(&old), "a fixture's long line").unwrap();
     assert!(!standing(&root).unwrap().blocks());
 
-    // Un autre repli trop long, de la même taille, d'une autre empreinte.
+    // Another fallback that is too long, of the same size, with another digest.
     let second = journal(&root, "b.jsonl", &[skipped_line(70000, "0000000000000002")]);
     let r = fallbacks(&root, &[second], true, None).unwrap();
     assert_eq!(r.outside.len(), 1, "{r:#?}");
@@ -1723,7 +1727,7 @@ fn a_waiver_of_a_skipped_line_does_not_cover_another_one_of_the_same_size() {
     assert!(!s.waived.iter().any(|w| w.id == new), "{s:#?}");
     assert!(lift_blockers(&s, "r").iter().any(|l| l.contains(&new)));
 
-    // Le journal relu une seconde fois ne crée pas de doublon et la levée tient.
+    // The journal read a second time creates no duplicate and the waiver holds.
     waive(&root, std::slice::from_ref(&new), "the second one too").unwrap();
     let again = journal(
         &root,
@@ -1786,7 +1790,7 @@ fn a_waiver_of_a_full_journal_does_not_cover_another_full_journal_of_the_same_si
     .unwrap();
     assert!(blocking_of(&root, "truncated").is_empty());
 
-    // Un autre journal plein, de la même taille mais d'un autre contenu: même longueur de ligne.
+    // Another full journal, of the same size but other content: same line length.
     let a_copy = root.join("full-a.jsonl");
     std::fs::copy(&a, &a_copy).unwrap();
     let b = full_journal(&root, &cli_line(&["build", "--out", "e"], 0, None));
@@ -1810,7 +1814,7 @@ fn a_waiver_of_a_full_journal_does_not_cover_another_full_journal_of_the_same_si
         "{s:#?}"
     );
 
-    // Le même journal relu deux fois: une seule entrée, toujours levée.
+    // The same journal read twice: a single entry, still waived.
     waive(&root, std::slice::from_ref(&new), "this one too").unwrap();
     let r = fallbacks(&root, &[a_copy.clone(), a_copy], true, None).unwrap();
     let trunc: Vec<_> = r
@@ -1855,9 +1859,9 @@ fn a_skipped_or_truncated_line_without_its_digest_is_a_fault_in_a_journal_and_in
 }
 
 // ---------------------------------------------------------------------------------------------
-// L'outil MCP `obligations_fallbacks`: la même commande, et il écrit quand on le lui demande.
+// The MCP tool `obligations_fallbacks`: the same command, and it writes when asked to.
 
-/// Un appel d'outil comme le fait le serveur: le résultat de `tools/call`.
+/// A tool call as the server makes it: the result of `tools/call`.
 fn tool(arguments: Value) -> Value {
     rust_anything::mcp::handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": "obligations_fallbacks", "arguments": arguments } }))
@@ -1868,13 +1872,13 @@ fn tool(arguments: Value) -> Value {
 #[test]
 fn the_mcp_tool_sorts_writes_the_stored_file_and_creates_the_inputs_file_but_never_overwrites() {
     let (root, j) = sorted_cli("mcp-tool");
-    // Une ligne sautée: l'avertissement doit arriver jusque dans la réponse de l'outil.
+    // A skipped line: the warning must reach the tool's answer.
     let mut text = std::fs::read_to_string(&j).unwrap();
     text.push_str("{\"v\":1,\"kind\":\"skipped\",\"bytes\":70000,\"fnv\":\"af63dc4c8601ec8c\"}\n");
     std::fs::write(&j, text).unwrap();
     let inputs = root.join("inputs.jsonl");
 
-    // Sans `write` ni `inputs`: il lit et ne range rien.
+    // Without `write` or `inputs`: it reads and stores nothing.
     let read = tool(json!({ "repo": root, "journals": [j] }));
     assert_eq!(read["isError"], false, "{read}");
     assert!(!root.join(FALLBACKS_FILE).exists() && !inputs.exists());
@@ -1891,7 +1895,7 @@ fn the_mcp_tool_sorts_writes_the_stored_file_and_creates_the_inputs_file_but_nev
         "{s}"
     );
 
-    // Avec `write` et `inputs`: le fichier rangé et le fichier d'inputs sont écrits.
+    // With `write` and `inputs`: the stored file and the inputs file are written.
     let done = tool(json!({ "repo": root, "journals": [j], "write": true, "inputs": inputs }));
     assert_eq!(done["isError"], false, "{done}");
     let s = &done["structuredContent"];
@@ -1916,7 +1920,7 @@ fn the_mcp_tool_sorts_writes_the_stored_file_and_creates_the_inputs_file_but_nev
         "{s}"
     );
 
-    // Une cible d'inputs qui existe est refusée, et rien n'est réécrit.
+    // An inputs target that exists is refused, and nothing is rewritten.
     let before_inputs = std::fs::read_to_string(&inputs).unwrap();
     let again = tool(json!({ "repo": root, "journals": [j], "inputs": inputs }));
     assert_eq!(again["isError"], true, "{again}");

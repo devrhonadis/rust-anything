@@ -480,10 +480,10 @@ const FAILURES: &[FailureKind] = &[
         matches: |t| t.starts_with('`') && t.contains("` must be ") && !t.contains('\n'),
         next: None,
     },
-    // Avant les autres règles de fond: un refus de `app_lift` liste aussi d'autres blocages (replay,
-    // gate) dont un texte pourrait ressembler à une autre entrée; celui-ci est reconnu par les
-    // phrases mêmes que `lift` écrit pour le registre, pas par une copie. Il vient après
-    // `invalid_arguments`, qui ne lit qu'une ligne et cite la valeur refusée telle quelle.
+    // Before the other substantive rules: a refusal of `app_lift` also lists other blockers
+    // (replay, gate) whose text could look like another entry; this one is recognised by the very
+    // sentences `lift` writes for the registry, not by a copy. It comes after `invalid_arguments`,
+    // which reads a single line and quotes the refused value as is.
     FailureKind {
         code: "obligations_open",
         retryable: false,
@@ -674,8 +674,8 @@ const TOOL_META: &[ToolMeta] = &[
         "Check what blocks the lift",
         [true, false, true, false],
     ),
-    // Écrit seulement avec `write` ou `inputs` (un fichier créé, jamais écrasé): pas en lecture
-    // seule, ni idempotent (le second appel avec `inputs` refuse le fichier déjà là).
+    // Writes only with `write` or `inputs` (a file is created, never overwritten): not read-only,
+    // nor idempotent (the second call with `inputs` refuses the file that is already there).
     meta(
         "obligations_fallbacks",
         "Sort the front door's fallbacks",
@@ -1220,10 +1220,10 @@ fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>> {
     }
 }
 
-/// Le résultat d'`app_lift`. Un refus (`lifted: false`) reste un résultat, sauf quand une phrase du
-/// registre d'obligations en fait partie: c'est alors une erreur, pour que l'agent reçoive le code
-/// `obligations_open` et la commande qui dit quoi faire, au lieu d'un `lifted: false` qu'il peut
-/// lire comme une étape de plus. Les blocages restent tous dans le texte de l'erreur.
+/// The result of `app_lift`. A refusal (`lifted: false`) stays a result, except when a sentence
+/// of the obligation registry is part of it: it is then an error, so that the agent receives the
+/// code `obligations_open` and the command that says what to do, instead of a `lifted: false`
+/// that it can read as one more step. All the blockers stay in the text of the error.
 fn lift_result(outcome: lift::LiftOutcome) -> Result<Value> {
     if !outcome.lifted
         && outcome
@@ -1239,21 +1239,21 @@ fn lift_result(outcome: lift::LiftOutcome) -> Result<Value> {
     Ok(serde_json::to_value(outcome)?)
 }
 
-/// Seul endroit qui décide de `clear`: vrai seulement quand l'état ne bloque rien ET que
-/// `lift_blockers` n'écrit aucune ligne. L'un ou l'autre suffit à refuser.
+/// The only place that decides `clear`: true only when the standing blocks nothing AND
+/// `lift_blockers` writes no line. Either one is enough to refuse.
 fn is_clear(standing: &obligations::standing::Standing, lines: &[String]) -> bool {
     !standing.blocks() && lines.is_empty()
 }
 
-/// `obligations_check`: l'état (`rust-anything/standing@1`) avec `clear` et `lift_blockers`. Un
-/// état qu'on ne peut pas calculer est une erreur, jamais un `clear`; un registre ouvert n'en est
-/// pas une.
+/// `obligations_check`: the standing (`rust-anything/standing@1`) with `clear` and
+/// `lift_blockers`. A standing that cannot be computed is an error, never a `clear`; an open
+/// registry is not an error.
 fn check_standing(repo: &Path, shown: &str) -> Result<Value> {
     let standing = obligations::standing::standing(repo)?;
     let lines = obligations::standing::lift_blockers(&standing, shown);
     let clear = is_clear(&standing, &lines);
-    // Ce qu'une personne a fermé à la main dans `obligations-bindings.toml`: ni ADR ni entrée de
-    // décision, donc absent de `waived` et de `attested`. Les preuves le savent déjà (`declared`).
+    // What a person closed by hand in `obligations-bindings.toml`: neither an ADR nor a decision
+    // entry, so absent from `waived` and `attested`. The evidence already knows it (`declared`).
     let ledger = obligations::ledger(repo, None)?;
     let closed_by_binding: Vec<String> = obligations::evidence::evidence(repo, &ledger)?
         .entries
@@ -1822,8 +1822,8 @@ fn call(name: &str, args: &Value) -> Result<Value> {
         }
         "obligations_fallbacks" => {
             let repo = path("repo")?;
-            // `strings` refuse ce qui n'est pas un tableau de chaînes: un élément qui n'est pas un
-            // nom de fichier ne disparaît pas en silence.
+            // `strings` refuses anything that is not an array of strings: an element that is not
+            // a file name does not vanish in silence.
             let journals: Vec<PathBuf> = strings("journals")?
                 .into_iter()
                 .map(PathBuf::from)
@@ -2519,8 +2519,8 @@ mod tests {
             assert_eq!(by_name(n)["destructiveHint"], true, "{n}");
         }
         assert_eq!(by_name("bridge")["destructiveHint"], false);
-        // Le registre se lit sans rien écrire ni rien lancer; seul le tri des fallbacks peut écrire
-        // (`write`, `inputs`), un fichier créé et jamais une décision.
+        // The registry is read without writing or running anything; only the sorting of the
+        // fallbacks can write (`write`, `inputs`), a created file and never a decision.
         for n in ["obligations", "obligations_check"] {
             assert_eq!(by_name(n)["readOnlyHint"], true, "{n}");
             assert_eq!(by_name(n)["destructiveHint"], false, "{n}");
@@ -2543,7 +2543,7 @@ mod tests {
             .join(name)
     }
 
-    /// Un dépôt Python minimal dans un dossier à part, pour y poser des fichiers de décisions.
+    /// A minimal Python repository in a separate folder, to put decision files in.
     fn scratch_repo(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ra-mcp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2591,7 +2591,7 @@ mod tests {
             notes: Vec::new(),
         };
         assert!(is_clear(&standing(Blocking::default()), &[]));
-        // Un blocage de l'état suffit, sans ligne; une ligne suffit, sans blocage.
+        // A blocker in the standing is enough, with no line; a line is enough, with no blocker.
         let mut blocked = Blocking::default();
         blocked
             .uncovered
@@ -2618,7 +2618,7 @@ mod tests {
         assert_eq!(s["clear"], false, "{s}");
         let lines = s["lift_blockers"].as_array().unwrap();
         assert!(!lines.is_empty(), "{s}");
-        // Les lignes sont celles de `lift_blockers`, pas une copie.
+        // The lines are those of `lift_blockers`, not a copy.
         assert!(
             lines
                 .iter()
@@ -2702,9 +2702,9 @@ mod tests {
             "obligations_fallbacks",
             json!({ "repo": repo, "journals": [journal] }),
         );
-        // Le tri, `write` et `inputs` par l'outil sont dans tests/obligations_fallbacks.rs
-        // (`the_mcp_tool_...`); ici l'appel arrive jusqu'à `run_fallbacks`: il demande l'état du
-        // front door que ce dépôt n'a pas.
+        // The sorting, `write` and `inputs` through the tool are in tests/obligations_fallbacks.rs
+        // (`the_mcp_tool_...`); here the call reaches `run_fallbacks`: it asks for the state of
+        // the front door, which this repository does not have.
         assert_eq!(ok["isError"], true, "{ok}");
         assert!(
             ok["structuredContent"]["message"]
@@ -2747,7 +2747,7 @@ mod tests {
         assert_eq!(f["code"], "obligations_open");
         assert_eq!(f["retryable"], false);
         assert_eq!(f["next"], "rust-anything obligations repo --check");
-        // Sans phrase du registre, un refus reste un résultat.
+        // Without a sentence of the registry, a refusal stays a result.
         let plain = lift_result(refused(vec!["replay: 2 of 9 cases failed".into()])).unwrap();
         assert_eq!(plain["lifted"], false);
         assert_eq!(plain["blockers"][0], "replay: 2 of 9 cases failed");
@@ -2857,8 +2857,8 @@ mod tests {
         }
         assert!(failure("something else broke", &args)["next"].is_null());
 
-        // Le registre ouvert: reconnu par les textes que `lift` écrit (la lecture qui échoue, une
-        // phrase de `lift_blockers`), pas par des copies; un autre blocage reste `failed`.
+        // The open registry: recognised by the texts `lift` writes (the read that fails, a
+        // sentence of `lift_blockers`), not by copies; any other blocker stays `failed`.
         let unchecked = format!(
             "{}invalid rust/obligations-decisions.toml",
             lift::OBLIGATIONS_UNCHECKED
@@ -3005,7 +3005,8 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(text.contains("/repo") && text.contains("# Whole app to a pure Rust app"));
-        // La consigne d'ouverture: le port n'est fini que registre vide et lift passé.
+        // The opening instruction: the port is done only with an empty registry and a passed
+        // lift.
         let opening = text.split("Follow this guide").next().unwrap();
         assert!(
             opening.contains("rust-anything obligations /repo --check")

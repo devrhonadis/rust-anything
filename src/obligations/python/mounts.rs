@@ -1,12 +1,12 @@
-//! Les préfixes de montage des routes: `Blueprint(url_prefix=...)` et `register_blueprint` de
-//! Flask, `APIRouter(prefix=...)` et `include_router` de FastAPI, `Mount` et `mount` de Starlette,
-//! `add_subapp` et `add_routes` d'aiohttp.
+//! The mount prefixes of routes: Flask's `Blueprint(url_prefix=...)` and `register_blueprint`,
+//! FastAPI's `APIRouter(prefix=...)` and `include_router`, Starlette's `Mount` and `mount`,
+//! aiohttp's `add_subapp` and `add_routes`.
 //!
-//! Les montages sont lus une fois, avant le parcours et sans dépendre de l'ordre des instructions:
-//! chaque objet qui porte des routes (un « conteneur ») reçoit la liste des préfixes sous lesquels
-//! il est servi, composés selon la règle de jointure du framework. Ce qui ne se compose pas (un
-//! préfixe calculé, un montage dans un autre fichier, un parent inconnu, un nom affecté deux fois)
-//! laisse le chemin relatif, marqué dans le détail, et un site qui le dit.
+//! The mounts are read once, before the walk and without depending on statement order: each
+//! object that carries routes (a "container") gets the list of prefixes under which it is
+//! served, composed by the framework's join rule. What does not compose (a computed prefix, a
+//! mount in another file, an unknown parent, a name assigned twice) leaves the path relative,
+//! marked in the detail, and a site that says so.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -17,59 +17,59 @@ use super::{Ctx, Var, clip, constructed};
 use crate::lang::syntax::{self, line, named_children};
 use crate::obligations::Family;
 
-/// Le détail d'une route dont le chemin est relatif à un préfixe qu'on n'a pas lu (le même texte
-/// que le détecteur TS/JS).
+/// The detail of a route whose path is relative to a prefix that was not read (the same text
+/// as the TS/JS detector).
 pub(super) const RELATIVE: &str = "relative to a mount prefix that was not read";
 
-/// La fin de la raison de chaque site de montage.
+/// The end of the reason of each mount site.
 const TAIL: &str = "listed paths under it are relative";
 
-/// Combien de montages imbriqués on suit au plus.
+/// How many nested mounts are followed at most.
 const MAX_NESTING: usize = 16;
 
-/// Combien de préfixes composés on garde au plus par conteneur, et de montages par enfant.
+/// How many composed prefixes are kept at most per container, and mounts per child.
 const MAX_PREFIXES: usize = 64;
 
-/// Combien d'éléments de listes de routes on lit au plus.
+/// How many items of route lists are read at most.
 const MAX_ITEMS: usize = 20_000;
 
-/// Une valeur de préfixe: un littéral, ou le texte d'une expression calculée.
+/// A prefix value: a literal, or the text of a computed expression.
 #[derive(Clone, Debug)]
 enum Piece {
     Literal(String),
     Computed(String),
 }
 
-/// Comment un montage compose le préfixe du parent avec celui de l'enfant.
+/// How a mount composes the parent's prefix with the child's.
 #[derive(Clone, Copy, Debug)]
 enum Join {
-    /// `register_blueprint(bp, url_prefix=...)`: le préfixe du montage remplace celui du
-    /// constructeur, puis se joint à celui du parent par une seule barre oblique.
+    /// `register_blueprint(bp, url_prefix=...)`: the mount's prefix replaces the constructor's,
+    /// then is joined to the parent's by a single slash.
     Flask,
-    /// `include_router(r, prefix=...)`: parent + préfixe du montage + préfixe du routeur.
+    /// `include_router(r, prefix=...)`: parent + mount prefix + router prefix.
     Include,
-    /// `Mount("/m", ...)`, `app.mount("/m", sub)`: parent + chemin sans barre finale.
+    /// `Mount("/m", ...)`, `app.mount("/m", sub)`: parent + path without a trailing slash.
     Mount,
-    /// `add_subapp("/p", sub)`: parent + préfixe sans barre finale.
+    /// `add_subapp("/p", sub)`: parent + prefix without a trailing slash.
     Subapp,
-    /// `add_routes(table)`, `Mount(app=sub)`: les routes passent telles quelles.
+    /// `add_routes(table)`, `Mount(app=sub)`: the routes pass through unchanged.
     Same,
 }
 
-/// Un objet qui porte des routes.
+/// An object that carries routes.
 struct Container {
     library: &'static str,
-    /// Un Blueprint, un APIRouter ou un `Mount` ne sert rien tant qu'il n'est pas monté.
+    /// A Blueprint, an APIRouter or a `Mount` serves nothing until it is mounted.
     needs_mount: bool,
-    /// Le préfixe du constructeur, avec son mot-clé.
+    /// The constructor's prefix, with its keyword.
     own: Option<(&'static str, Piece)>,
     name: String,
     line: u32,
-    /// Combien de fois le nom est affecté dans le fichier.
+    /// How many times the name is assigned in the file.
     assignments: usize,
-    /// Combien d'appels de constructeur sont rangés sous ce nom.
+    /// How many constructor calls are filed under this name.
     constructors: usize,
-    /// Un objet que le fichier ne construit pas (paramètre, import): son préfixe est inconnu.
+    /// An object that the file does not build (parameter, import): its prefix is unknown.
     pseudo: bool,
 }
 
@@ -81,8 +81,8 @@ struct Edge {
     line: u32,
 }
 
-/// Les préfixes d'un conteneur (`None`: aucun préfixe, la forme de Flask), ceux qui sont relatifs
-/// à un préfixe qu'on n'a pas lu, et les raisons des branches qu'on ne compose pas.
+/// The prefixes of a container (`None`: no prefix, Flask's form), those that are relative to a
+/// prefix that was not read, and the reasons of the branches that are not composed.
 #[derive(Clone, Default)]
 struct Resolution {
     prefixes: Vec<Option<String>>,
@@ -93,17 +93,17 @@ struct Resolution {
 #[derive(Default)]
 pub(super) struct State {
     containers: BTreeMap<String, Container>,
-    /// Les montages de chaque conteneur, par clé de l'enfant.
+    /// The mounts of each container, by key of the child.
     edges: BTreeMap<String, Vec<Edge>>,
-    /// Les routes rattachées par la syntaxe (`Route` dans un `Mount`, `web.get` dans
-    /// `add_routes`): leurs conteneurs, par identité de l'appel.
+    /// The routes attached by syntax (`Route` in a `Mount`, `web.get` in `add_routes`): their
+    /// containers, by identity of the call.
     members: HashMap<usize, Vec<String>>,
-    /// Le conteneur de chaque appel de constructeur.
+    /// The container of each constructor call.
     constructors: HashMap<usize, String>,
     resolved: HashMap<String, Resolution>,
-    /// Les conteneurs dont une route est listée ici alors qu'une branche ne se compose pas.
+    /// The containers with a route listed here while a branch does not compose.
     used: BTreeSet<String>,
-    /// Les sites signalés quoi qu'il arrive.
+    /// The sites reported no matter what.
     sites: Vec<(u32, String)>,
 }
 
@@ -115,7 +115,7 @@ impl State {
         }
     }
 
-    /// Un conteneur que le fichier ne construit pas, nommé par son texte.
+    /// A container that the file does not build, named by its text.
     fn pseudo(&mut self, name: &str, at: u32) -> String {
         let k = format!("?{name}");
         self.containers.entry(k.clone()).or_insert(Container {
@@ -182,7 +182,7 @@ impl State {
                 format!("{name} has a prefix that is not a literal ({keyword}={text}); {TAIL}"),
             ));
         } else if reassigned && (needs_mount || own.is_some() || rebuilt || !edges.is_empty()) {
-            // Le nom désigne plusieurs objets: lequel est monté où ne se lit pas.
+            // The name denotes several objects: which one is mounted where cannot be read.
             out.relative.push(own_literal.clone());
             out.open.push((
                 at,
@@ -216,7 +216,7 @@ impl State {
                                 "{name} is mounted under a prefix that is not a literal ({keyword}={text}); {TAIL}"
                             ),
                         ));
-                        // FastAPI garde le préfixe du routeur derrière celui du montage.
+                        // FastAPI keeps the router's prefix behind the mount's.
                         out.relative.push(match edge.join {
                             Join::Include => own_literal.clone(),
                             _ => None,
@@ -271,8 +271,8 @@ impl State {
         out
     }
 
-    /// Le conteneur a un préfixe écrit quelque part: s'il ne se compose pas, un site le dit
-    /// même sans route listée ici (ses routes peuvent être déclarées dans un autre fichier).
+    /// The container has a prefix written somewhere: if it does not compose, a site says so
+    /// even with no route listed here (its routes may be declared in another file).
     fn has_prefix(&self, key: &str) -> bool {
         let given = |p: &Option<(&'static str, Piece)>| match p {
             Some((_, Piece::Literal(s))) => !s.is_empty(),
@@ -287,8 +287,8 @@ impl State {
     }
 }
 
-/// Le préfixe du parent composé avec le montage, selon le framework; `Err` quand le framework
-/// refuse le préfixe (l'application ne démarre pas).
+/// The parent's prefix composed with the mount, per framework; `Err` when the framework
+/// refuses the prefix (the application does not start).
 fn join(
     join: Join,
     library: &str,
@@ -299,8 +299,8 @@ fn join(
     let base = parent.unwrap_or_default();
     match join {
         Join::Flask => {
-            // `BlueprintSetupState`: le préfixe du montage, sinon celui du constructeur, joint au
-            // préfixe du parent par une seule barre oblique quand les deux sont donnés.
+            // `BlueprintSetupState`: the mount's prefix, otherwise the constructor's, joined to
+            // the parent's by a single slash when both are given.
             let bp = at.or(own).filter(|b| !b.is_empty());
             let parent = parent.filter(|s| !s.is_empty());
             Ok(match (parent, bp) {
@@ -314,7 +314,7 @@ fn join(
             })
         }
         Join::Include => {
-            // FastAPI refuse un préfixe qui ne commence pas par `/` ou qui finit par `/`.
+            // FastAPI refuses a prefix that does not start with `/` or that ends with `/`.
             for p in [at, own].into_iter().flatten() {
                 if !p.is_empty() && (!p.starts_with('/') || p.ends_with('/')) {
                     return Err(format!("\"{p}\", which {library} refuses"));
@@ -349,8 +349,8 @@ fn join(
     }
 }
 
-/// Le chemin d'une route sous un préfixe: la jointure de `BlueprintSetupState.add_url_rule` pour
-/// Flask, la concaténation pour les autres.
+/// The path of a route under a prefix: the join of `BlueprintSetupState.add_url_rule` for
+/// Flask, concatenation for the others.
 fn compose(library: &str, prefix: Option<&str>, path: &str) -> String {
     match prefix {
         None => path.to_string(),
@@ -369,7 +369,7 @@ fn compose(library: &str, prefix: Option<&str>, path: &str) -> String {
     }
 }
 
-/// Le détail d'une route relative: le gestionnaire, puis la marque.
+/// The detail of a relative route: the handler, then the mark.
 pub(super) fn relative_detail(detail: Option<String>) -> String {
     match detail {
         Some(d) => format!("{d}; {RELATIVE}"),
@@ -377,17 +377,17 @@ pub(super) fn relative_detail(detail: Option<String>) -> String {
     }
 }
 
-/// Où un constructeur prend son préfixe ou ses routes: mot-clé, et position quand l'argument
-/// peut être positionnel.
+/// Where a constructor takes its prefix or its routes: keyword, and position when the argument
+/// can be positional.
 type Slot = Option<(&'static str, Option<usize>)>;
 
-/// Ce qu'un constructeur de framework construit: besoin d'être monté, préfixe, routes.
+/// What a framework constructor builds: whether it must be mounted, its prefix, its routes.
 fn shape(library: &str, name: &str) -> (bool, Slot, Slot) {
     match (library, name) {
         // `Blueprint(name, import_name, static_folder, static_url_path, template_folder,
         // url_prefix, ...)`.
         ("flask", "Blueprint") => (true, Some(("url_prefix", Some(5))), None),
-        // `APIRouter(*, prefix=..., routes=...)`: tout est nommé.
+        // `APIRouter(*, prefix=..., routes=...)`: everything is named.
         ("fastapi", "APIRouter") => (true, Some(("prefix", None)), Some(("routes", None))),
         ("fastapi", _) => (false, None, Some(("routes", None))),
         // `Starlette(debug=False, routes=None, ...)`, `Router(routes=None, ...)`.
@@ -398,7 +398,7 @@ fn shape(library: &str, name: &str) -> (bool, Slot, Slot) {
 }
 
 impl<'t> Ctx<'t> {
-    /// Un préfixe donné en argument: un littéral, une expression calculée, rien pour `None`.
+    /// A prefix given as an argument: a literal, a computed expression, nothing for `None`.
     fn piece(&self, node: Option<Node<'t>>) -> Option<Piece> {
         let node = node?;
         if node.kind() == "none" {
@@ -410,7 +410,7 @@ impl<'t> Ctx<'t> {
         })
     }
 
-    /// Le constructeur de framework qu'un appel désigne, avec son nom.
+    /// The framework constructor that a call denotes, with its name.
     fn web_constructor(&self, call: Node<'t>) -> Option<(&'static str, String)> {
         let function = call.child_by_field_name("function")?;
         let qualified = self.qualify(function)?;
@@ -428,15 +428,15 @@ impl<'t> Ctx<'t> {
         Some((head(&q).to_string(), last(&q).to_string()))
     }
 
-    /// `Mount(...)` de Starlette ou de FastAPI.
+    /// `Mount(...)` of Starlette or FastAPI.
     fn is_mount(&self, call: Node<'t>) -> bool {
         self.qualified_last(call).is_some_and(|(head, name)| {
             matches!(head.as_str(), "starlette" | "fastapi") && name == "Mount"
         })
     }
 
-    /// `Route`, `WebSocketRoute`, `APIRoute`, `APIWebSocketRoute` de Starlette ou FastAPI, ou
-    /// `web.get(...)` d'aiohttp.
+    /// `Route`, `WebSocketRoute`, `APIRoute`, `APIWebSocketRoute` of Starlette or FastAPI, or
+    /// aiohttp's `web.get(...)`.
     fn is_member_route(&self, call: Node<'t>) -> bool {
         self.qualified_last(call)
             .is_some_and(|(head, name)| match head.as_str() {
@@ -460,7 +460,7 @@ impl<'t> Ctx<'t> {
             })
     }
 
-    /// La clé du conteneur qu'un receveur désigne: `app.router` est l'application.
+    /// The key of the container that a receiver denotes: `app.router` is the application.
     fn mount_key(&self, receiver: Node<'t>) -> Option<String> {
         if receiver.kind() == "attribute"
             && receiver
@@ -478,8 +478,8 @@ impl<'t> Ctx<'t> {
         self.mounts.containers.contains_key(&k).then_some(k)
     }
 
-    /// Les conteneurs d'une route déclarée par `call`: ceux qui la reçoivent dans une liste, ou
-    /// le receveur de la méthode quand c'est un conteneur. Vide: la route est à la racine.
+    /// The containers of a route declared by `call`: those that receive it in a list, or the
+    /// method's receiver when it is a container. Empty: the route is at the root.
     pub(super) fn route_place(&self, call: Node<'t>) -> Vec<String> {
         if let Some(members) = self.mounts.members.get(&call.id()) {
             return members.clone();
@@ -490,13 +490,13 @@ impl<'t> Ctx<'t> {
             .collect()
     }
 
-    /// Le conteneur d'un receveur de méthode de route pris comme valeur (`get = app.get`).
+    /// The container of a route method's receiver taken as a value (`get = app.get`).
     pub(super) fn receiver_place(&self, receiver: Node<'t>) -> Vec<String> {
         self.mount_key(receiver).into_iter().collect()
     }
 
-    /// Les chemins d'une route déclarée dans `place`: un par préfixe composé, et les chemins
-    /// relatifs (marqués `true`) des branches qui ne se composent pas.
+    /// The paths of a route declared in `place`: one per composed prefix, and the relative
+    /// paths (marked `true`) of the branches that do not compose.
     pub(super) fn mounted_paths(&mut self, place: &[String], path: &str) -> Vec<(String, bool)> {
         if place.is_empty() {
             return vec![(path.to_string(), false)];
@@ -520,8 +520,8 @@ impl<'t> Ctx<'t> {
         out
     }
 
-    /// Les sites des montages: ceux des conteneurs dont une route est listée relative, ceux des
-    /// préfixes écrits qui ne se composent pas, et ceux signalés à la lecture.
+    /// The sites of the mounts: those of the containers with a route listed as relative, those
+    /// of written prefixes that do not compose, and those reported while reading.
     pub(super) fn mounts_finish(&mut self) {
         let keys: Vec<String> = self.mounts.containers.keys().cloned().collect();
         let mut sites = std::mem::take(&mut self.mounts.sites);
@@ -537,7 +537,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Lit les conteneurs et les montages du fichier, avant le parcours.
+    /// Reads the containers and the mounts of the file, before the walk.
     pub(super) fn read_mounts(&mut self) {
         if !["flask", "quart", "fastapi", "starlette", "aiohttp"]
             .iter()
@@ -552,7 +552,7 @@ impl<'t> Ctx<'t> {
             "assignment" | "augmented_assignment" => assignments.push(node),
             _ => {}
         });
-        // Les conteneurs: chaque appel de constructeur, sous le nom qui le reçoit ou son identité.
+        // The containers: each constructor call, under the name that receives it or its identity.
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut assigned: HashMap<usize, String> = HashMap::new();
         for assignment in &assignments {
@@ -622,7 +622,7 @@ impl<'t> Ctx<'t> {
                 );
             }
         }
-        // Les montages et les routes rattachées par la syntaxe.
+        // The mounts and the routes attached by syntax.
         for call in &calls {
             if let Some(k) = self.mounts.constructors.get(&call.id()).cloned() {
                 if self.is_mount(*call) {
@@ -656,8 +656,8 @@ impl<'t> Ctx<'t> {
             return;
         };
         if name == "APIRouter" {
-            // Les routes passées au constructeur n'ont pas le préfixe du routeur, mais prennent
-            // celui de `include_router`: leur place ne se lit pas.
+            // The routes passed to the constructor do not have the router's prefix, but take
+            // that of `include_router`: their place cannot be read.
             let place = self
                 .mounts
                 .pseudo(&format!("{name}(routes=...)"), line(call));
@@ -667,7 +667,7 @@ impl<'t> Ctx<'t> {
         self.read_route_list(node, k, false);
     }
 
-    /// `Mount("/m", routes=[...])` ou `Mount("/m", app=sub)`.
+    /// `Mount("/m", routes=[...])` or `Mount("/m", app=sub)`.
     fn read_mount_call(&mut self, call: Node<'t>, k: &str) {
         let args = Args::read(call, self.source);
         let at = line(call);
@@ -704,9 +704,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les éléments d'une liste de routes rattachés au conteneur `k`: `Route` et `web.get` en
-    /// deviennent membres, un `Mount` y est monté. Une liste qu'on ne lit pas entière laisse un
-    /// site quand elle est sous un préfixe.
+    /// The items of a route list attached to the container `k`: `Route` and `web.get` become
+    /// members of it, a `Mount` is mounted in it. A list that is not read whole leaves a site
+    /// when it is under a prefix.
     fn read_route_list(&mut self, node: Node<'t>, k: &str, prefixed: bool) {
         let (items, whole) = self.list_items(node);
         if !whole && prefixed {
@@ -746,8 +746,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Un nom affecté une seule fois au niveau du module à un appel: cet appel (`m = Mount(...)`
-    /// puis `routes=[m]`).
+    /// A name assigned once at module level to a call: that call (`m = Mount(...)` then
+    /// `routes=[m]`).
     fn through_name(&self, node: Node<'t>) -> Node<'t> {
         if node.kind() != "identifier" {
             return node;
@@ -758,8 +758,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les affectations d'un nom au niveau du module: la valeur, et si c'est une affectation
-    /// simple (`=`, pas `+=`).
+    /// The assignments of a name at module level: the value, and whether it is a simple
+    /// assignment (`=`, not `+=`).
     fn module_assignments(&self, name: &str) -> Vec<(Node<'t>, bool)> {
         named_children(self.root)
             .into_iter()
@@ -780,8 +780,8 @@ impl<'t> Ctx<'t> {
             .collect()
     }
 
-    /// Les éléments d'une liste littérale, ou des listes affectées à un nom au niveau du module;
-    /// `false` quand une partie ne se lit pas.
+    /// The items of a literal list, or of lists assigned to a name at module level; `false`
+    /// when part of it cannot be read.
     fn list_items(&self, node: Node<'t>) -> (Vec<Node<'t>>, bool) {
         let literal = |list: Node<'t>| -> Vec<Node<'t>> {
             named_children(list)
@@ -816,7 +816,7 @@ impl<'t> Ctx<'t> {
             .as_ref()
             .and_then(|k| self.mounts.containers.get(k))
             .map(|c| c.library);
-        // Un receveur que le fichier ne construit pas compte pour le framework importé.
+        // A receiver that the file does not build counts for the imported framework.
         let fits = |l: &str, modules: &[&str]| match library {
             Some(found) => found == l,
             None => modules.iter().any(|m| self.imports.has(m)),
@@ -884,8 +884,8 @@ impl<'t> Ctx<'t> {
                 );
             }
             None => {
-                // Un enfant qu'on ne lit pas ici (importé, `StaticFiles(...)`): ses routes se
-                // lisent ailleurs, sans le préfixe écrit ici.
+                // A child that is not read here (imported, `StaticFiles(...)`): its routes are
+                // read elsewhere, without the prefix written here.
                 let shown = match &piece {
                     Some(Piece::Literal(s)) if s.is_empty() => return,
                     Some(Piece::Literal(s)) => format!("{keyword} \"{s}\""),
@@ -903,8 +903,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La clé du parent d'un montage: le conteneur, ou un receveur que le fichier ne construit
-    /// pas.
+    /// The key of a mount's parent: the container, or a receiver that the file does not
+    /// build.
     fn parent_key(&mut self, parent: Option<String>, receiver: Node<'t>, at: u32) -> String {
         match parent {
             Some(k) => k,

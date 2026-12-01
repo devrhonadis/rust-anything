@@ -1,14 +1,14 @@
-//! Ce que le registre et les cas enregistrés disent d'une ligne du journal des fallbacks
+//! What the registry and the recorded cases say about a line of the fallback journal
 //! (`obligations fallbacks`).
 //!
-//! Rien n'est réécrit ici: `explains` des deux index appelle les règles qui lient un cas
-//! (`read_case`, `place`), et les candidats se calculent avec ces mêmes index, auxquels on ajoute
-//! les lignes expliquées comme des cas en mémoire. Les fichiers qu'on ouvre (le `.stdin` d'un cas)
-//! passent par `open_bytes`, la garde des autres lectures, et seulement quand les arguments sont
-//! déjà égaux.
+//! Nothing is rewritten here: `explains` of the two indexes calls the rules that bind a case
+//! (`read_case`, `place`), and the candidates are computed with those same indexes, to which the
+//! explained lines are added as in-memory cases. The files that are opened (the `.stdin` of a
+//! case) go through `open_bytes`, the guard of the other reads, and only when the arguments are
+//! already equal.
 //!
-//! Tout est écrit refus d'abord: un fichier refusé, un stdin qu'on ne sait pas lire ou une ligne
-//! que le journal marque `lossy` n'enregistrent rien et n'expliquent rien.
+//! Everything is written refusal first: a refused file, a stdin that cannot be read or a line
+//! that the journal marks `lossy` records nothing and explains nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use crate::walk::Canonical;
 
 use super::{OpenedBytes, Sources, cli, env, open_bytes, routes};
 
-/// La longueur et l'empreinte FNV-1a d'un stdin ou d'un corps, telles que le journal les écrit.
+/// The length and the FNV-1a digest of a stdin or a body, as the journal writes them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Digest {
     pub bytes: u64,
@@ -39,9 +39,9 @@ impl Digest {
     }
 }
 
-/// Le corps d'un cas enregistré est-il celui d'un repli (`None`: le repli n'en avait pas)? Un corps
-/// vide vaut aucun corps; un corps que le haut du cas ne donne pas (`Unread`) n'est celui d'aucun
-/// repli, ni « sans corps » ni autre chose.
+/// Is the body of a recorded case that of a fallback (`None`: the fallback had none)? An empty
+/// body counts as no body; a body that the case's header does not give (`Unread`) is the body
+/// of no fallback, neither "no body" nor anything else.
 fn same_body(sent: &RecordedBody, want: Option<&Digest>) -> bool {
     match (sent, want) {
         (RecordedBody::None, None) => true,
@@ -51,13 +51,13 @@ fn same_body(sent: &RecordedBody, want: Option<&Digest>) -> bool {
     }
 }
 
-/// Une ligne de commande expliquée par le registre: son nom en mémoire et ses arguments.
+/// A command line explained by the registry: its in-memory name and its arguments.
 pub(crate) struct CliProbe {
     pub name: String,
     pub args: Vec<String>,
 }
 
-/// Une requête expliquée par le registre: son nom en mémoire, sa méthode et sa cible.
+/// A request explained by the registry: its in-memory name, its method and its target.
 pub(crate) struct HttpProbe {
     pub name: String,
     pub method: String,
@@ -72,7 +72,7 @@ pub(crate) struct Lens {
 }
 
 impl Lens {
-    /// Lit les cas du dépôt `root` et prépare les règles du registre `ledger`.
+    /// Reads the cases of the repository `root` and prepares the rules of the ledger `ledger`.
     pub fn load(root: &Path, ledger: &Ledger) -> Result<Self> {
         let root = root
             .canonical()
@@ -88,11 +88,11 @@ impl Lens {
         })
     }
 
-    /// Un cas de CLI enregistré a-t-il exactement ces arguments, une sortie 0 et, si la ligne du
-    /// journal porte un stdin, un stdin de même longueur et de même empreinte? Sans stdin dans la
-    /// ligne (l'original a hérité du terminal), les arguments suffisent.
-    /// Un cas qui ajoute des variables d'environnement n'enregistre rien: l'environnement du repli
-    /// n'est pas dans le journal, et le même argument pourrait faire autre chose.
+    /// Does a recorded CLI case have exactly these arguments, an exit 0 and, if the journal line
+    /// carries a stdin, a stdin of the same length and digest? Without a stdin in the line (the
+    /// original inherited the terminal), the arguments are enough.
+    /// A case that adds environment variables records nothing: the fallback's environment is
+    /// not in the journal, and the same argument could do something else.
     pub fn cli_recorded(&self, args: &[String], stdin: Option<&Digest>) -> bool {
         self.sources.cli.iter().any(|case| {
             case.status == RecordedStatus::Code(0)
@@ -102,8 +102,8 @@ impl Lens {
         })
     }
 
-    /// Le stdin d'un cas, `None` si on ne sait pas le lire (fichier refusé): il n'enregistre alors
-    /// rien. Un cas sans stdin envoie un stdin vide, comme `replay`.
+    /// The stdin of a case, `None` if it cannot be read (refused file): the case then records
+    /// nothing. A case without a stdin sends an empty stdin, like `replay`.
     fn case_stdin(&self, case: &RecordedCase) -> Option<Digest> {
         match &case.stdin {
             RecordedStdin::Inline(text) => Some(Digest::of(text.as_bytes())),
@@ -117,8 +117,8 @@ impl Lens {
         }
     }
 
-    /// Un cas HTTP enregistré a-t-il la même méthode, le même chemin (requête comprise), une
-    /// réponse 2xx et le même corps (aucun corps ↔ aucune empreinte)?
+    /// Does a recorded HTTP case have the same method, the same path (query included), a 2xx
+    /// answer and the same body (no body matches no digest)?
     pub fn http_recorded(&self, method: &str, target: &str, body: Option<&Digest>) -> bool {
         self.sources.http.iter().any(|case| {
             (200..300).contains(&case.status)
@@ -128,20 +128,20 @@ impl Lens {
         })
     }
 
-    /// Le registre explique-t-il cette ligne de commande?
+    /// Does the registry explain this command line?
     pub fn cli_explained(&self, args: &[String]) -> Result<(), String> {
         self.cli.explains(args)
     }
 
-    /// Le registre explique-t-il cette requête? `Ok(route)`.
+    /// Does the registry explain this request? `Ok(route)`.
     pub fn http_explained(&self, method: &str, target: &str) -> Result<String, String> {
         self.http.explains(method, target)
     }
 
-    /// Pour chaque ligne, les obligations sans cas qu'un cas de cette ligne ferait passer à `matched`.
-    /// `uncovered` sont les identifiants des obligations qui n'ont aucun cas aujourd'hui; les index
-    /// sont ceux des règles, avec les lignes en plus comme des cas de CLI qui sortent en 0 et des
-    /// requêtes qui répondent 200. Une ligne qui n'en fait passer aucune n'est pas dans le résultat.
+    /// For each line, the obligations without a case that a case of that line would move to
+    /// `matched`. `uncovered` holds the ids of the obligations that have no case today; the
+    /// indexes are those of the rules, with the lines added as CLI cases that exit 0 and as
+    /// requests that answer 200. A line that moves none is not in the result.
     pub fn gains(
         &self,
         ledger: &Ledger,
@@ -197,8 +197,8 @@ impl Lens {
     }
 }
 
-/// Les références de cas que les règles de `o` lient, ou `None` si `o` n'est liée par aucune. Seules
-/// les familles qu'un cas de CLI ou HTTP lie sont regardées: les unités ne bougent pas.
+/// The case references that the rules bind to `o`, or `None` if none binds `o`. Only the
+/// families that a CLI or HTTP case binds are looked at: the units do not change.
 fn verdict(cli: &cli::Index, http: &routes::Index, o: &Obligation) -> Option<BTreeSet<String>> {
     let verdict = match o.family {
         Family::Command => cli.command(o),

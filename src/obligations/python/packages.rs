@@ -1,12 +1,12 @@
-//! Les paquets qu'un fichier importe et que le détecteur ne sait pas classer.
+//! The packages that a file imports and that the detector cannot classify.
 //!
-//! La règle est inversée: un paquet externe qui n'est ni de la bibliothèque standard, ni lu ou
-//! signalé par le détecteur, ni connu pour ne rien déclarer, est rangé dans
-//! `Surface::unknown_packages`; le registre en fait un site. Une absence de la liste
-//! `KNOWN_INERT` coûte un site, une présence à tort coûterait un silence: dans le doute, un
-//! paquet n'y est pas.
+//! The rule is inverted: an external package that is not from the standard library, not read or
+//! reported by the detector, and not known to declare nothing, is filed in
+//! `Surface::unknown_packages`; the registry makes a site of it. A package missing from the
+//! `KNOWN_INERT` list costs a site, one listed wrongly would cost a silence: when in doubt, a
+//! package is not in it.
 
-/// `sys.stdlib_module_names` de Python 3.13.
+/// `sys.stdlib_module_names` of Python 3.13.
 const STDLIB: &[&str] = &[
     "__future__",
     "_abc",
@@ -300,7 +300,7 @@ const STDLIB: &[&str] = &[
     "zoneinfo",
 ];
 
-/// Les paquets que le détecteur lit ou signale par un site à lui.
+/// The packages that the detector reads or reports with a site of its own.
 const HANDLED: &[&str] = &[
     "click",
     "rich_click",
@@ -314,17 +314,16 @@ const HANDLED: &[&str] = &[
     "flask_restplus",
 ];
 
-/// Des paquets courants qui ne déclarent ni commande, ni drapeau, ni route, et ne lisent pas
-/// l'environnement pour l'application. Jamais ici: un nom qui parle d'environnement ou de
-/// configuration, un framework web, un routeur ou une extension de framework, un analyseur
-/// d'arguments, un serveur ou une bibliothèque qui en ouvre un (`zmq`, `trio`, `anyio`), un
-/// chargeur de greffons ou de configuration (`docutils`, `matplotlib`), un client de base de
-/// données ou un SDK qui prend sa cible ou ses identifiants dans l'environnement quand l'application
-/// ne les passe pas (`psycopg2` et `PGHOST`, `pymongo`, `paramiko` et `SSH_AUTH_SOCK`, `pandas` ou
-/// `pyarrow` sur `s3://`), une bibliothèque qui tire de l'environnement un chemin, une langue ou un
-/// fuseau que l'application voit (`platformdirs`, `babel`, `tzlocal`, le dossier de données de
-/// `nltk` ou de `sklearn`). La surface propre d'une dépendance (variables de proxy de `requests`,
-/// `NO_COLOR` de `rich`) n'en fait pas partie.
+/// Common packages that declare no command, flag or route, and do not read the environment for
+/// the application. Never here: a name that speaks of environment or configuration, a web
+/// framework, a router or a framework extension, an argument parser, a server or a library that
+/// opens one (`zmq`, `trio`, `anyio`), a plugin or configuration loader (`docutils`,
+/// `matplotlib`), a database client or an SDK that takes its target or its credentials from the
+/// environment when the application does not pass them (`psycopg2` and `PGHOST`, `pymongo`,
+/// `paramiko` and `SSH_AUTH_SOCK`, `pandas` or `pyarrow` on `s3://`), a library that draws a
+/// path, a language or a time zone from the environment that the application sees
+/// (`platformdirs`, `babel`, `tzlocal`, the data folder of `nltk` or `sklearn`). A dependency's
+/// own surface (proxy variables of `requests`, `NO_COLOR` of `rich`) is not part of it.
 const KNOWN_INERT: &[&str] = &[
     "numpy",
     "scipy",
@@ -534,8 +533,8 @@ const KNOWN_INERT: &[&str] = &[
     "sqlparse",
 ];
 
-/// Le module de tête est à signaler: ni standard, ni lu par le détecteur, ni connu inerte.
-/// `others` sont les listes de paquets que le détecteur traite déjà ailleurs.
+/// The head module is to be reported: not standard, not read by the detector, not known inert.
+/// `others` are the package lists that the detector already handles elsewhere.
 pub(super) fn is_unknown(head: &str, others: &[&[&str]]) -> bool {
     !head.is_empty()
         && !STDLIB.contains(&head)
@@ -544,7 +543,7 @@ pub(super) fn is_unknown(head: &str, others: &[&[&str]]) -> bool {
         && !others.iter().any(|list| list.contains(&head))
 }
 
-/// Le module de tête est un module de la bibliothèque standard de Python 3.13.
+/// The head module is a module of the Python 3.13 standard library.
 pub(super) fn is_stdlib(head: &str) -> bool {
     STDLIB.contains(&head)
 }

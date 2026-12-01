@@ -1,4 +1,4 @@
-//! Les routes: Flask, FastAPI, Starlette, Django, aiohttp, et les serveurs écrits à la main.
+//! The routes: Flask, FastAPI, Starlette, Django, aiohttp, and hand-written servers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +11,7 @@ use super::{Ctx, Value, Var, clip, mounts};
 use crate::lang::syntax::{self, line, named_children};
 use crate::obligations::Family;
 
-/// Les méthodes d'une application web qui enregistrent des routes sans être des décorateurs.
+/// The methods of a web application that register routes without being decorators.
 const REGISTRATIONS: &[&str] = &[
     "add_url_rule",
     "add_api_route",
@@ -23,27 +23,27 @@ const REGISTRATIONS: &[&str] = &[
     "mount",
 ];
 
-/// Un nom qui porte une méthode de route: `route = app.route`.
+/// A name that holds a route method: `route = app.route`.
 #[derive(Clone, Debug)]
 pub(super) struct RouteAlias {
-    /// La bibliothèque de l'application, `None` quand le receveur vient d'ailleurs.
+    /// The application's library, `None` when the receiver comes from elsewhere.
     library: Option<&'static str>,
     method: String,
-    /// Le conteneur du receveur, pour ses préfixes de montage (vide: à la racine).
+    /// The receiver's container, for its mount prefixes (empty: at the root).
     place: Vec<String>,
 }
 
-/// Ce qu'est le second argument d'un `path()` de Django.
+/// What the second argument of a Django `path()` is.
 enum View<'t> {
-    /// Une vue: une fonction, `X.as_view()`, une lambda, une vue décorée par Django.
+    /// A view: a function, `X.as_view()`, a lambda, a view decorated by Django.
     Plain,
-    /// Une inclusion, avec l'expression qui porte les motifs inclus quand on la voit.
+    /// An include, with the expression that holds the included patterns when it is visible.
     Include(Option<Node<'t>>),
-    /// Ni une vue reconnue ni une inclusion reconnue.
+    /// Neither a recognised view nor a recognised include.
     Unknown,
 }
 
-/// Un nom qui désigne une liste de motifs plutôt qu'une vue: `urls`, `api_urls`,
+/// A name that denotes a list of patterns rather than a view: `urls`, `api_urls`,
 /// `urlpatterns`, `admin.site.urls`.
 fn looks_like_patterns(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -53,7 +53,7 @@ fn looks_like_patterns(name: &str) -> bool {
 const VERBS: &[&str] = &[
     "get", "post", "put", "patch", "delete", "head", "options", "trace",
 ];
-/// Ce que `add_route("METHOD", "/path", handler)` d'aiohttp accepte en premier argument.
+/// What aiohttp's `add_route("METHOD", "/path", handler)` accepts as a first argument.
 const METHOD_NAMES: &[&str] = &[
     "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "*",
 ];
@@ -65,15 +65,15 @@ const UNKNOWN_ORIGIN: &str =
 const COMPUTED_METHOD: &str =
     "route method is computed (getattr); the routes it declares are not enumerated";
 
-/// Ce qu'un décorateur ou une méthode ajoute comme route.
+/// What a decorator or a method adds as a route.
 #[derive(Clone, Copy)]
 enum Kind<'a> {
-    /// `@app.get(...)`: la méthode est le nom.
+    /// `@app.get(...)`: the method is the name.
     Verb(&'a str),
-    /// `@app.route(..., methods=[...])`, `@app.api_route(...)`: les méthodes sont un argument.
+    /// `@app.route(..., methods=[...])`, `@app.api_route(...)`: the methods are an argument.
     Methods,
     Websocket,
-    /// Une classe de vue: toutes les méthodes qu'elle définit.
+    /// A view class: all the methods it defines.
     Any,
 }
 
@@ -88,14 +88,14 @@ fn kind_of(method: &str) -> Option<Kind<'_>> {
     }
 }
 
-/// `route` sans indication de méthode: `GET` pour une fonction, `ANY` pour une classe.
+/// `route` with no method given: `GET` for a function, `ANY` for a class.
 fn default_methods(class: bool) -> Vec<String> {
     vec![if class { "ANY" } else { "GET" }.to_string()]
 }
 
 impl<'t> Ctx<'t> {
-    /// Les décorateurs `@app.route(...)`, `@router.get(...)`, `@routes.get(...)` d'une fonction
-    /// ou d'une classe.
+    /// The decorators `@app.route(...)`, `@router.get(...)`, `@routes.get(...)` of a function
+    /// or a class.
     pub(super) fn route_decorated(&mut self, definition: Node<'t>, decorators: &[Node<'t>]) {
         let handler = definition
             .child_by_field_name("name")
@@ -110,15 +110,15 @@ impl<'t> Ctx<'t> {
             };
             let detail = handler.as_ref().map(|h| format!("handler {h}"));
             let Some((receiver, method)) = method_call(call, self.source) else {
-                // `route = app.route` puis `@route("/x")`.
+                // `route = app.route` then `@route("/x")`.
                 self.aliased_route(call, detail, class);
                 continue;
             };
             let Some(kind) = kind_of(&method) else {
                 continue;
             };
-            // `@app.add_url_rule` n'est pas un décorateur de Flask: l'appel est lu par
-            // `routes_call`, qui visite aussi l'appel du décorateur.
+            // `@app.add_url_rule` is not a Flask decorator: the call is read by `routes_call`,
+            // which also visits the decorator's call.
             if method.starts_with("add_") {
                 continue;
             }
@@ -126,7 +126,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `call` appelle un alias d'une méthode de route (`get = app.get`): ses routes.
+    /// `call` calls an alias of a route method (`get = app.get`): its routes.
     fn aliased_route(&mut self, call: Node<'t>, detail: Option<String>, class: bool) -> bool {
         let Some(alias) = call
             .child_by_field_name("function")
@@ -144,8 +144,8 @@ impl<'t> Ctx<'t> {
         true
     }
 
-    /// `name = app.route` (ou `name = autre_alias`): l'alias est suivi; toute autre affectation
-    /// de `name` l'efface.
+    /// `name = app.route` (or `name = other_alias`): the alias is followed; any other
+    /// assignment of `name` erases it.
     pub(super) fn route_alias_assign(
         &mut self,
         left: Node<'t>,
@@ -199,9 +199,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une méthode de route d'une application web (`app.get`) ou un alias de méthode, pris comme
-    /// valeur plutôt qu'appelé ou affecté à un nom: les routes qu'elle déclare ailleurs ne se
-    /// voient pas.
+    /// A route method of a web application (`app.get`) or a method alias, taken as a value
+    /// rather than called or assigned to a name: the routes it declares elsewhere are not
+    /// visible.
     pub(super) fn route_method_reference(&mut self, node: Node<'t>) {
         let alias = node.kind() == "identifier"
             && self
@@ -233,7 +233,7 @@ impl<'t> Ctx<'t> {
                 .child_by_field_name(field)
                 .is_some_and(|n| n.id() == node.id())
         };
-        // Un identifiant qui ne désigne pas la variable: `x.get`, `f(get=1)`, `def get()`.
+        // An identifier that does not denote the variable: `x.get`, `f(get=1)`, `def get()`.
         let not_the_variable = match parent.kind() {
             "attribute" => is("attribute"),
             "keyword_argument" | "function_definition" | "class_definition" => is("name"),
@@ -263,9 +263,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Un constructeur ou une fonction de route d'un framework (`Route`, `path`, `web.get`) pris
-    /// comme valeur: `partial(Route, methods=[...])`, `p = path`, une sous-classe. Ce qu'on en
-    /// fait ensuite ne se lit pas.
+    /// A framework's route constructor or function (`Route`, `path`, `web.get`) taken as a
+    /// value: `partial(Route, methods=[...])`, `p = path`, a subclass. What is done with it
+    /// afterwards cannot be read.
     pub(super) fn route_constructor_reference(&mut self, node: Node<'t>, qualified: &str) {
         let constructor = match (head(qualified), last(qualified)) {
             ("django", "path" | "re_path" | "url" | "include") => qualified.contains(".urls"),
@@ -294,7 +294,7 @@ impl<'t> Ctx<'t> {
         {
             return;
         }
-        // Une annotation de type, ou `isinstance(x, Route)`, ne déclare rien.
+        // A type annotation, or `isinstance(x, Route)`, declares nothing.
         let mut current = node;
         for _ in 0..6 {
             let Some(p) = current.parent() else {
@@ -318,8 +318,8 @@ impl<'t> Ctx<'t> {
         self.unresolved(Family::Route, line(node), reason);
     }
 
-    /// Les routes d'un `receveur.route(...)` appliqué à un gestionnaire; un receveur d'origine
-    /// inconnue dont rien ne dit qu'il est une application web donne un site, pas un silence.
+    /// The routes of a `receiver.route(...)` applied to a handler; a receiver of unknown origin
+    /// that nothing says is a web application gives a site, not silence.
     fn route_or_site(
         &mut self,
         call: Node<'t>,
@@ -335,8 +335,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `app.get("/g")(secret)`, `app.route("/x", methods=[...])(view)`: le décorateur appelé à la
-    /// main. `getattr(app, method)("/x")(view)`: une méthode calculée, un site.
+    /// `app.get("/g")(secret)`, `app.route("/x", methods=[...])(view)`: the decorator called by
+    /// hand. `getattr(app, method)("/x")(view)`: a computed method, a site.
     fn route_call_form(&mut self, call: Node<'t>, function: Node<'t>) {
         if function.kind() != "call" {
             return;
@@ -386,7 +386,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La bibliothèque d'un receveur de route; `None` quand ce n'est pas une application web.
+    /// The library of a route receiver; `None` when it is not a web application.
     fn route_library(
         &self,
         call: Node<'t>,
@@ -407,7 +407,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La bibliothèque qu'un receveur inconnu a le plus de chances d'être.
+    /// The library that an unknown receiver is most likely to be.
     fn guess_library(&self, kind: Kind) -> &'static str {
         ["fastapi", "flask", "quart", "starlette", "aiohttp"]
             .into_iter()
@@ -422,8 +422,8 @@ impl<'t> Ctx<'t> {
             )
     }
 
-    /// Les routes d'un appel de décorateur ou de `add_*`: une par méthode et par préfixe de
-    /// montage du receveur.
+    /// The routes of a decorator call or an `add_*` call: one per method and per mount prefix
+    /// of the receiver.
     fn emit_routes(
         &mut self,
         call: Node<'t>,
@@ -436,7 +436,7 @@ impl<'t> Ctx<'t> {
         self.emit_routes_in(call, kind, library, detail, class, &place);
     }
 
-    /// Les routes d'un appel déclarées dans les conteneurs `place` (vide: à la racine).
+    /// The routes of a call declared in the containers `place` (empty: at the root).
     fn emit_routes_in(
         &mut self,
         call: Node<'t>,
@@ -471,7 +471,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le chemin et les méthodes; les méthodes sont `None` quand `methods=` n'est pas un littéral.
+    /// The path and the methods; the methods are `None` when `methods=` is not a literal.
     fn path_and_methods(
         &self,
         args: &Args<'t>,
@@ -487,7 +487,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `route("/p", methods=[...])`, ou la forme d'aiohttp `route("GET", "/p")`.
+    /// `route("/p", methods=[...])`, or aiohttp's form `route("GET", "/p")`.
     fn route_methods(
         &self,
         args: &Args<'t>,
@@ -528,8 +528,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les appels de fonctions que les imports désignent: `path(...)`, `Route(...)`, `web.get(...)`
-    /// et les constructeurs de serveurs.
+    /// The calls to functions that the imports name: `path(...)`, `Route(...)`, `web.get(...)`
+    /// and server constructors.
     fn qualified_route_call(&mut self, call: Node<'t>, qualified: &str) {
         let at = line(call);
         match (head(qualified), last(qualified)) {
@@ -540,7 +540,7 @@ impl<'t> Ctx<'t> {
             ("starlette" | "fastapi", "WebSocketRoute" | "APIWebSocketRoute") => {
                 self.starlette_route(call, true);
             }
-            // `Mount` est lu par `read_mounts`; `Host` sert ses routes sous un nom d'hôte.
+            // `Mount` is read by `read_mounts`; `Host` serves its routes under a host name.
             ("starlette" | "fastapi", "Mount") => {}
             ("starlette" | "fastapi", "Host") => {
                 self.unresolved(Family::Route, at, prefix_note("Host"));
@@ -557,8 +557,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Un serveur de la bibliothèque standard démarré par programme: ce qu'il sert ne s'énumère
-    /// pas (méthodes XML-RPC, protocole d'un serveur de sockets, application WSGI).
+    /// A standard-library server started by the program: what it serves cannot be enumerated
+    /// (XML-RPC methods, a socket server's protocol, a WSGI application).
     fn stdlib_server_site(&mut self, call: Node<'t>, qualified: &str) {
         let at = line(call);
         let http = matches!(head(qualified), "http" | "socketserver" | "SocketServer")
@@ -573,8 +573,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `loop.create_server(...)`, `sock.listen()` dans un fichier qui importe `socket`: un service
-    /// ouvert sans framework.
+    /// `loop.create_server(...)`, `sock.listen()` in a file that imports `socket`: a service
+    /// opened without a framework.
     fn server_method_call(&mut self, call: Node<'t>, method: &str) {
         let socket = ["socket", "_socket", "ssl"]
             .iter()
@@ -594,13 +594,13 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `FastAPI(root_path=...)`, `Api(prefix=...)` et `Namespace(...)` de Flask-RESTful/RESTX.
-    /// `Blueprint(url_prefix=...)` et `APIRouter(prefix=...)` sont composés par `read_mounts`.
+    /// `FastAPI(root_path=...)`, `Api(prefix=...)` and Flask-RESTful/RESTX's `Namespace(...)`.
+    /// `Blueprint(url_prefix=...)` and `APIRouter(prefix=...)` are composed by `read_mounts`.
     fn prefix_constructor(&mut self, call: Node<'t>, qualified: &str, constructor: &str) {
         let keyword = match (head(qualified), constructor) {
             ("fastapi", "FastAPI") => "root_path",
             ("flask_restful" | "flask_restx" | "flask_restplus", "Api") => "prefix",
-            // Un espace de noms est monté sous `/<nom>` sauf `path=`: toujours un préfixe.
+            // A namespace is mounted under `/<name>` unless `path=` is given: always a prefix.
             ("flask_restx" | "flask_restplus", "Namespace") => {
                 self.unresolved(Family::Route, line(call), prefix_note("Namespace"));
                 return;
@@ -613,16 +613,16 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le mot-clé est donné et n'est pas la chaîne vide.
+    /// The keyword is given and is not the empty string.
     fn has_prefix(&self, args: &Args<'t>, keyword: &str) -> bool {
         args.keyword(keyword)
             .is_some_and(|n| literal_string(n, self.source).is_none_or(|p| !p.is_empty()))
     }
 
-    /// `path("route/", view)`: la route. Une vue qui est une inclusion (`include(...)`, un tuple
-    /// ou une liste de motifs, `admin.site.urls`, un appel qu'on ne sait pas être une vue) monte
-    /// d'autres motifs sous ce préfixe: un site, et les motifs inclus du fichier sont nommés sous le
-    /// préfixe, jamais à la racine.
+    /// `path("route/", view)`: the route. A view that is an include (`include(...)`, a tuple
+    /// or a list of patterns, `admin.site.urls`, a call not known to be a view) mounts other
+    /// patterns under this prefix: a site, and the file's included patterns are named under the
+    /// prefix, never at the root.
     fn django_path(&mut self, call: Node<'t>) {
         let args = Args::read(call, self.source);
         let at = line(call);
@@ -630,9 +630,9 @@ impl<'t> Ctx<'t> {
         let view = args.get(1, "view");
         match view.map(|v| self.django_view(v, 0)) {
             Some(View::Plain) | None => {}
-            // `include(...)` signale déjà son préfixe.
+            // `include(...)` already reports its prefix.
             Some(View::Include(_)) if view.is_some_and(|v| self.is_include(v)) => return,
-            // Une liste du fichier faite de `path()`: ses routes portent le préfixe.
+            // A list in the file made of `path()` calls: its routes carry the prefix.
             Some(View::Include(Some(content))) if self.followed_patterns(content) => return,
             Some(View::Include(_) | View::Unknown) => {
                 let what = view.map_or_else(String::new, |v| clip(self.text(v)));
@@ -672,8 +672,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `re_path(...)`, `url(...)`: une expression régulière, un site; avec une vue qui est une
-    /// inclusion, un préfixe en plus.
+    /// `re_path(...)`, `url(...)`: a regular expression, a site; with a view that is an
+    /// include, a prefix as well.
     fn django_regex(&mut self, call: Node<'t>) {
         let at = line(call);
         self.unresolved(Family::Route, at, "route is a regular expression");
@@ -691,8 +691,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les motifs montés sont une liste du fichier dont chaque élément est un `path()`,
-    /// `re_path()` ou `url()` de Django: chacun reçoit le préfixe ou laisse son propre site.
+    /// The mounted patterns are a list in the file whose every element is a Django `path()`,
+    /// `re_path()` or `url()`: each one receives the prefix or leaves its own site.
     fn followed_patterns(&self, content: Node<'t>) -> bool {
         let list = match content.kind() {
             "list" => Some(content),
@@ -715,7 +715,7 @@ impl<'t> Ctx<'t> {
                 .is_some_and(|q| head(&q) == "django" && last(&q) == "include")
     }
 
-    /// `path()`, `re_path()` ou `url()` de Django.
+    /// Django's `path()`, `re_path()` or `url()`.
     fn is_django_pattern(&self, call: Node<'t>) -> bool {
         call.kind() == "call"
             && call
@@ -726,8 +726,8 @@ impl<'t> Ctx<'t> {
                 })
     }
 
-    /// Ce qu'est le second argument d'un `path()`: une vue, une inclusion (avec les motifs
-    /// qu'elle monte quand ils sont dans le fichier), ou on ne sait pas.
+    /// What the second argument of a `path()` is: a view, an include (with the patterns it
+    /// mounts when they are in the file), or unknown.
     fn django_view(&self, view: Node<'t>, depth: usize) -> View<'t> {
         if depth > 4 {
             return View::Unknown;
@@ -737,8 +737,8 @@ impl<'t> Ctx<'t> {
             "parenthesized_expression" => named_children(view)
                 .first()
                 .map_or(View::Unknown, |inner| self.django_view(*inner, depth + 1)),
-            // `(patterns, app_name, namespace)`, la forme que rend `include()`.
-            // Une liste est elle-même les motifs montés.
+            // `(patterns, app_name, namespace)`, the form that `include()` returns.
+            // A list is itself the mounted patterns.
             "list" => View::Include(Some(view)),
             "tuple" => View::Include(
                 named_children(view)
@@ -755,8 +755,8 @@ impl<'t> Ctx<'t> {
             }
             "identifier" => {
                 let name = self.text(view);
-                // Une liste affectée au niveau du module: suivie par son nom, avec ce qu'on lui
-                // ajoute ensuite.
+                // A list assigned at module level: followed by its name, with what is added
+                // to it afterwards.
                 if self.pattern_list(name).is_some() {
                     return View::Include(Some(view));
                 }
@@ -789,7 +789,7 @@ impl<'t> Ctx<'t> {
                 if method_call(view, self.source).is_some_and(|(_, m)| m == "as_view") {
                     return View::Plain;
                 }
-                // `login_required(v)`, `cache_page(60)(v)`: un décorateur de vue de Django.
+                // `login_required(v)`, `cache_page(60)(v)`: a Django view decorator.
                 let mut function = view.child_by_field_name("function");
                 for _ in 0..2 {
                     let Some(f) = function else {
@@ -811,8 +811,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La première liste affectée à `name` au niveau du module (`api = [path(...)]`); ce
-    /// qu'on lui fait ensuite est lu par `urlpatterns` et `django_list_reference`.
+    /// The first list assigned to `name` at module level (`api = [path(...)]`); what is done
+    /// to it afterwards is read by `urlpatterns` and `django_list_reference`.
     fn pattern_list(&self, name: &str) -> Option<Node<'t>> {
         named_children(self.root)
             .into_iter()
@@ -830,7 +830,7 @@ impl<'t> Ctx<'t> {
             .find(|r| r.kind() == "list")
     }
 
-    /// La valeur de la dernière affectation `name = valeur` au niveau du module.
+    /// The value of the last assignment `name = value` at module level.
     pub(super) fn module_assignment(&self, name: &str) -> Option<Node<'t>> {
         named_children(self.root)
             .into_iter()
@@ -848,8 +848,8 @@ impl<'t> Ctx<'t> {
             .last()
     }
 
-    /// Les motifs que chaque inclusion du fichier monte: pour chaque `path()` inclus, les appels
-    /// `path()`/`re_path()` qui l'incluent. Lu une fois, avant le parcours.
+    /// The patterns that each include in the file mounts: for each included `path()`, the
+    /// `path()`/`re_path()` calls that include it. Read once, before the walk.
     pub(super) fn read_django_mounts(&mut self) {
         if !self.imports.has("django") {
             return;
@@ -920,9 +920,9 @@ impl<'t> Ctx<'t> {
         self.django_lists = lists;
     }
 
-    /// Les préfixes sous lesquels un `path()` est monté dans le fichier: `[""]` à la racine,
-    /// rien quand toutes ses inclusions sont sous une expression régulière ou un préfixe calculé
-    /// (le site est à l'inclusion).
+    /// The prefixes under which a `path()` is mounted in the file: `[""]` at the root, nothing
+    /// when all its includes are under a regular expression or a computed prefix (the site is
+    /// at the include).
     fn django_prefixes(&self, call: Node<'t>, depth: usize) -> Vec<String> {
         let Some(mounts) = self.django_mounts.get(&call.id()) else {
             return vec![String::new()];
@@ -953,7 +953,7 @@ impl<'t> Ctx<'t> {
         out
     }
 
-    /// `Route("/path", endpoint, methods=[...])` de Starlette.
+    /// Starlette's `Route("/path", endpoint, methods=[...])`.
     fn starlette_route(&mut self, call: Node<'t>, websocket: bool) {
         let kind = if websocket {
             Kind::Websocket
@@ -967,7 +967,7 @@ impl<'t> Ctx<'t> {
         self.emit_routes(call, kind, "starlette", detail, false);
     }
 
-    /// Les méthodes d'enregistrement: `add_url_rule`, `add_api_route`, `add_get`, `mount`...
+    /// The registration methods: `add_url_rule`, `add_api_route`, `add_get`, `mount`...
     fn route_method_call(&mut self, call: Node<'t>, receiver: Node<'t>, method: &str) {
         let origin = self.route_origin(receiver);
         if matches!(origin, Origin::Other) {
@@ -1008,10 +1008,10 @@ impl<'t> Ctx<'t> {
             "add_static" if aiohttp || known => {
                 self.unresolved(Family::Route, at, prefix_note("add_static"));
             }
-            // Les montages sont composés par `read_mounts`.
+            // The mounts are composed by `read_mounts`.
             "register_blueprint" | "include_router" if web => {}
-            // Flask-RESTX: `api.namespace("users")` et `api.add_namespace(ns, path=...)` montent
-            // les ressources sous un préfixe.
+            // Flask-RESTX: `api.namespace("users")` and `api.add_namespace(ns, path=...)` mount
+            // the resources under a prefix.
             "namespace" | "add_namespace"
                 if ["flask_restx", "flask_restplus"]
                     .iter()
@@ -1019,7 +1019,7 @@ impl<'t> Ctx<'t> {
             {
                 self.unresolved(Family::Route, at, prefix_note(method));
             }
-            // Le `mount` d'un conteneur suivi est composé par `read_mounts`.
+            // The `mount` of a tracked container is composed by `read_mounts`.
             "mount" if known && self.receiver_place(receiver).is_empty() => {
                 self.unresolved(Family::Route, at, prefix_note("mount"));
             }
@@ -1029,21 +1029,21 @@ impl<'t> Ctx<'t> {
             {
                 self.unresolved(Family::Route, at, "routes are generated by a DRF router");
             }
-            // Une méthode d'enregistrement sur un objet d'origine inconnue, dans un fichier qui
-            // n'importe aucun framework: peut-être une route, un site.
+            // A registration method on an object of unknown origin, in a file that imports no
+            // framework: possibly a route, a site.
             m if matches!(origin, Origin::Unknown)
                 && ((m.starts_with("add_") && kind_of(m).is_some())
                     || matches!(m, "add_static" | "register_blueprint" | "include_router")) =>
             {
                 self.unresolved(Family::Route, at, UNKNOWN_ORIGIN);
             }
-            // Toute autre méthode n'enregistre pas de route (`get`, `route` appelés sans
-            // gestionnaire sont lus par `route_call_form` sur l'appel englobant).
+            // Any other method registers no route (`get`, `route` called without a handler
+            // are read by `route_call_form` on the enclosing call).
             _ => {}
         }
     }
 
-    /// Le gestionnaire passé en argument `index`, en détail.
+    /// The handler passed as argument `index`, as a detail.
     fn handler_detail(&self, call: Node<'t>, index: usize) -> Option<String> {
         let args = Args::read(call, self.source);
         args.get(index, "handler")
@@ -1057,7 +1057,7 @@ impl<'t> Ctx<'t> {
         self.emit_routes(call, kind, library, detail, false);
     }
 
-    /// `app.add_url_rule("/p", "endpoint", view, methods=[...])` de Flask.
+    /// Flask's `app.add_url_rule("/p", "endpoint", view, methods=[...])`.
     fn emit_flask_rule(&mut self, call: Node<'t>) {
         let args = Args::read(call, self.source);
         let view = args.get(2, "view_func");
@@ -1073,7 +1073,7 @@ impl<'t> Ctx<'t> {
         );
     }
 
-    /// `add_route("GET", "/p", handler)` d'aiohttp ou `add_route("/p", endpoint)` de Starlette.
+    /// aiohttp's `add_route("GET", "/p", handler)` or Starlette's `add_route("/p", endpoint)`.
     fn add_route(&mut self, call: Node<'t>, web: bool) {
         let args = Args::read(call, self.source);
         let aiohttp = args
@@ -1098,12 +1098,12 @@ impl<'t> Ctx<'t> {
                 false,
             );
         } else {
-            // `route_method_call` n'arrive ici que pour une origine inconnue.
+            // `route_method_call` only gets here for an unknown origin.
             self.unresolved(Family::Route, line(call), UNKNOWN_ORIGIN);
         }
     }
 
-    /// `add_resource("/p")` d'aiohttp, ou `api.add_resource(Resource, "/a", "/b")` de Flask-RESTful.
+    /// aiohttp's `add_resource("/p")`, or Flask-RESTful's `api.add_resource(Resource, "/a", "/b")`.
     fn add_resource(&mut self, call: Node<'t>, aiohttp: bool) {
         let args = Args::read(call, self.source);
         let at = line(call);
@@ -1149,7 +1149,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La classe répond aux requêtes à la main: `BaseHTTPRequestHandler`, `socketserver`.
+    /// The class answers requests by hand: `BaseHTTPRequestHandler`, `socketserver`.
     pub(super) fn is_raw_handler(&self, class: Node<'t>) -> bool {
         let Some(bases) = class.child_by_field_name("superclasses") else {
             return false;
@@ -1158,7 +1158,7 @@ impl<'t> Ctx<'t> {
             self.qualify(base).is_some_and(|q| match head(&q) {
                 "http" => last(&q).ends_with("HTTPRequestHandler"),
                 "socketserver" | "SocketServer" => last(&q).ends_with("RequestHandler"),
-                // Un gestionnaire ou un serveur XML-RPC ou WSGI étendu: ses méthodes servent.
+                // An extended XML-RPC or WSGI handler or server: its methods serve.
                 "xmlrpc" | "wsgiref" => {
                     let name = last(&q);
                     name.ends_with("Handler") || name.ends_with("Server")
@@ -1168,15 +1168,15 @@ impl<'t> Ctx<'t> {
         })
     }
 
-    /// Une classe qui répond aux requêtes à la main.
+    /// A class that answers requests by hand.
     pub(super) fn raw_server_class(&mut self, class: Node<'t>) {
         if self.is_raw_handler(class) {
             self.unresolved(Family::Route, line(class), RAW_SERVER);
         }
     }
 
-    /// Une fonction WSGI (`environ, start_response`) ou ASGI (`scope, receive, send`) dans un
-    /// fichier sans framework dont on sache lire les routes.
+    /// A WSGI function (`environ, start_response`) or ASGI function (`scope, receive, send`)
+    /// in a file with no framework whose routes can be read.
     pub(super) fn raw_callable(&mut self, function: Node<'t>) {
         if self.route_framework_imported() {
             return;
@@ -1193,10 +1193,10 @@ impl<'t> Ctx<'t> {
     }
 }
 
-/// Un constructeur ou une fonction de la bibliothèque standard (Python 3.13) qui ouvre un service:
-/// serveurs de `http.server`, `socketserver`, `xmlrpc.server` (et ses gestionnaires CGI),
-/// `wsgiref`, `asyncio.start_server`, `socket.create_server`, `multiprocessing.connection.Listener`
-/// et les gestionnaires de `multiprocessing.managers`.
+/// A standard-library constructor or function (Python 3.13) that opens a service: servers of
+/// `http.server`, `socketserver`, `xmlrpc.server` (and its CGI handlers), `wsgiref`,
+/// `asyncio.start_server`, `socket.create_server`, `multiprocessing.connection.Listener`
+/// and the managers of `multiprocessing.managers`.
 fn stdlib_server(qualified: &str) -> bool {
     let name = last(qualified);
     match head(qualified) {
@@ -1226,19 +1226,19 @@ fn prefix_note(what: &str) -> String {
     format!("routes are mounted under a prefix ({what}); listed paths under it are relative")
 }
 
-/// D'où vient le receveur d'une déclaration de route.
+/// Where the receiver of a route declaration comes from.
 enum Origin {
-    /// Un objet que le fichier a construit avec un framework web.
+    /// An object that the file built with a web framework.
     Framework(&'static str),
-    /// Une origine prouvée étrangère: littéral, conteneur, client HTTP, module qui n'est pas un
-    /// framework. `requests.get("/x")` n'est pas une route.
+    /// An origin proven foreign: a literal, a container, an HTTP client, a module that is not a
+    /// framework. `requests.get("/x")` is not a route.
     Other,
-    /// Un paramètre, un import d'un module local, le résultat d'une fabrique.
+    /// A parameter, an import of a local module, the result of a factory.
     Unknown,
 }
 
-/// Les modules, de la bibliothèque standard ou de clients et caches connus, dont un objet n'est
-/// jamais une application web.
+/// The modules, from the standard library or from known clients and caches, whose objects are
+/// never a web application.
 const NON_WEB_MODULES: &[&str] = &[
     "requests",
     "httpx",
@@ -1275,11 +1275,11 @@ const NON_WEB_MODULES: &[&str] = &[
     "sqlite3",
 ];
 
-/// Les constructeurs de conteneurs de la bibliothèque standard.
+/// The standard library's container constructors.
 const CONTAINERS: &[&str] = &["dict", "list", "set", "tuple", "frozenset", "str", "bytes"];
 
 impl<'t> Ctx<'t> {
-    /// La variable a été construite par une classe de `rest_framework` (`DefaultRouter()`).
+    /// The variable was built by a `rest_framework` class (`DefaultRouter()`).
     fn is_drf_router(&self, receiver: Node<'t>) -> bool {
         key(receiver, self.source).is_some_and(|k| self.drf.contains(&k))
     }
@@ -1294,8 +1294,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// L'expression est prouvée étrangère à un framework web: un littéral, un conteneur, un objet
-    /// d'un module de la liste, ou une variable déjà classée ainsi.
+    /// The expression is proven foreign to a web framework: a literal, a container, an object
+    /// of a module in the list, or a variable already classed that way.
     pub(super) fn proven_other(&self, node: Node<'t>) -> bool {
         match node.kind() {
             "dictionary"
@@ -1325,21 +1325,21 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le nom vient d'un import d'un module de `NON_WEB_MODULES`.
+    /// The name comes from an import of a module in `NON_WEB_MODULES`.
     fn foreign(&self, node: Node<'t>) -> bool {
         self.qualify(node)
             .is_some_and(|q| NON_WEB_MODULES.contains(&head(&q)))
     }
 
-    /// `urlpatterns`, ou une liste de motifs que le fichier monte par son nom (`path('api/',
-    /// (api_patterns, 'api', 'api'))`): ce que chaque ajout y met doit se lire.
+    /// `urlpatterns`, or a list of patterns that the file mounts by name (`path('api/',
+    /// (api_patterns, 'api', 'api'))`): what each addition puts in it must be read.
     fn is_pattern_list(&self, name: &str) -> bool {
         name == "urlpatterns" || self.django_lists.contains(name)
     }
 
-    /// `urlpatterns = [...]` ou `urlpatterns += [...]` (et de même pour une liste montée):
-    /// chaque entrée doit être un appel `path`, `re_path` ou `include` de Django, sinon la liste
-    /// n'est pas énumérable.
+    /// `urlpatterns = [...]` or `urlpatterns += [...]` (and likewise for a mounted list):
+    /// each entry must be a Django `path`, `re_path` or `include` call, otherwise the list
+    /// cannot be enumerated.
     pub(super) fn urlpatterns(&mut self, node: Node<'t>) {
         if !self.imports.has("django") {
             return;
@@ -1356,8 +1356,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les entrées d'un ajout à une liste de motifs: une liste littérale d'appels, ou un seul
-    /// appel.
+    /// The entries of an addition to a list of patterns: a literal list of calls, or a single
+    /// call.
     fn urlpattern_items(&mut self, node: Node<'t>, name: &str) {
         self.urlpattern_items_at(node, name, 0);
     }
@@ -1388,9 +1388,9 @@ impl<'t> Ctx<'t> {
             })
     }
 
-    /// `urlpatterns.append(path(...))`, `urlpatterns.extend([...])`; toute autre méthode qui
-    /// change la liste (`remove`, `pop`, `clear`, `sort`...) est un site: les routes listées ne
-    /// sont peut-être plus servies.
+    /// `urlpatterns.append(path(...))`, `urlpatterns.extend([...])`; any other method that
+    /// changes the list (`remove`, `pop`, `clear`, `sort`...) is a site: the listed routes may
+    /// no longer be served.
     pub(super) fn urlpatterns_call(&mut self, call: Node<'t>, receiver: Node<'t>, method: &str) {
         let Some(name) = key(receiver, self.source)
             .filter(|k| receiver.kind() == "identifier" && self.is_pattern_list(k))
@@ -1412,7 +1412,7 @@ impl<'t> Ctx<'t> {
                     ),
                 }
             }
-            // Des lectures.
+            // Reads.
             "copy" | "index" | "count" => {}
             _ => self.unresolved(
                 Family::Route,
@@ -1422,9 +1422,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une liste de motifs nommée ailleurs que dans une forme lue (affectation, ajout, méthode,
-    /// inclusion par Django, lecture): passée à une fonction, rendue, copiée dans un autre nom,
-    /// elle peut gagner ou perdre des motifs qu'on ne voit pas.
+    /// A list of patterns named anywhere other than in a form that is read (assignment,
+    /// addition, method, include by Django, read): passed to a function, returned, copied to
+    /// another name, it may gain or lose patterns that cannot be seen.
     pub(super) fn django_list_reference(&mut self, node: Node<'t>) {
         if node.kind() != "identifier"
             || !self.imports.has("django")
@@ -1433,8 +1433,8 @@ impl<'t> Ctx<'t> {
             return;
         }
         let name = self.text(node).to_string();
-        // Un identifiant qui ne désigne pas la liste: `x.urlpatterns`, `f(urlpatterns=...)`,
-        // un paramètre, un import, `global urlpatterns`.
+        // An identifier that does not denote the list: `x.urlpatterns`, `f(urlpatterns=...)`,
+        // a parameter, an import, `global urlpatterns`.
         if let Some(p) = node.parent() {
             let named = |field: &str| {
                 p.child_by_field_name(field)
@@ -1453,7 +1453,7 @@ impl<'t> Ctx<'t> {
         }
         let mut child = node;
         let mut parent = node.parent();
-        // Remonte les expressions qui composent une valeur (`a + b`, `[*a]`, `(a)`).
+        // Walks up the expressions that compose a value (`a + b`, `[*a]`, `(a)`).
         while let Some(p) = parent {
             if matches!(
                 p.kind(),
@@ -1475,21 +1475,21 @@ impl<'t> Ctx<'t> {
         };
         let direct = child.id() == node.id();
         let consumed = match parent.kind() {
-            // La cible: `urlpatterns = ...`, `urlpatterns += ...`.
+            // The target: `urlpatterns = ...`, `urlpatterns += ...`.
             "assignment" | "augmented_assignment" if is("left") => direct,
-            // La valeur d'une affectation à une liste de motifs: l'affectation a son site.
+            // The value of an assignment to a list of patterns: the assignment has its site.
             "assignment" | "augmented_assignment" if is("right") => parent
                 .child_by_field_name("left")
                 .and_then(|l| key(l, self.source))
                 .is_some_and(|k| self.is_pattern_list(&k)),
-            // `urlpatterns.append(...)`: la méthode est lue par `urlpatterns_call`.
+            // `urlpatterns.append(...)`: the method is read by `urlpatterns_call`.
             "attribute" if direct && is("object") => parent.parent().is_some_and(|c| {
                 c.kind() == "call" && {
                     c.child_by_field_name("function")
                         .is_some_and(|f| f.id() == parent.id())
                 }
             }),
-            // `urlpatterns[i]` se lit; `urlpatterns[i] = x` change la liste.
+            // `urlpatterns[i]` is a read; `urlpatterns[i] = x` changes the list.
             "subscript" if direct => !parent.parent().is_some_and(|a| {
                 matches!(
                     a.kind(),
@@ -1501,7 +1501,7 @@ impl<'t> Ctx<'t> {
             // `for p in urlpatterns`, `p in urlpatterns`.
             "for_statement" | "for_in_clause" if is("right") => direct,
             "comparison_operator" => direct,
-            // Un argument d'un appel de Django (`path('api/', (api, 'a', 'a'))`) ou d'une lecture.
+            // An argument of a Django call (`path('api/', (api, 'a', 'a'))`) or of a read.
             "argument_list" | "tuple" | "keyword_argument" => {
                 let call = std::iter::successors(Some(parent), |n| n.parent())
                     .take(3)

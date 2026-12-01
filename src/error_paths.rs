@@ -215,10 +215,10 @@ fn outside_block_comments(lang: Lang, lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| scan.line(line, false)).collect()
 }
 
-/// Mot-clé qui lève une erreur (`throw`, `raise`), compilé une seule fois.
+/// Keyword that raises an error (`throw`, `raise`), compiled once.
 static THROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthrow\b").expect("valid regex"));
 static RAISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\braise\b").expect("valid regex"));
-/// Une signature Go qui se termine par un résultat `error`.
+/// A Go signature that ends with an `error` result.
 static GO_RETURNS_ERROR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\)\s*(?:\([^)]*\berror\s*\)|error)\s*$").expect("valid regex"));
 static GO_ERROR_SITE: LazyLock<Regex> = LazyLock::new(|| {

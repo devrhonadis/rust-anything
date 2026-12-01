@@ -1,15 +1,15 @@
-//! Les cas enregistrés, lus une fois: les cas de CLI, les cas HTTP et les cas de chaque crate
-//! d'unité.
+//! The recorded cases, read once: the CLI cases, the HTTP cases and the cases of each unit
+//! crate.
 //!
-//! Chaque format a un seul lecteur: `app::recorded_case` et `http::recorded_request` (le haut du
-//! `.toml`, ce que `replay` lit aussi), et ici `cases.jsonl`. On n'ouvre que ce dont une règle se
-//! sert: ni le dossier `fs.base` d'un cas, ni ses `.stdin`, `.body`, `.out`, `.effects`. Tout ce
-//! qu'on ouvre passe par `open`: le fichier doit rester sous la racine une fois ses liens résolus
-//! et être un fichier ordinaire (jamais un tube nommé, qui bloquerait). Ce qui est refusé n'est pas
-//! lu et se retrouve dans `refused`, avec la raison.
+//! Each format has a single reader: `app::recorded_case` and `http::recorded_request` (the head
+//! of the `.toml`, which `replay` also reads), and here `cases.jsonl`. Only what a rule uses is
+//! opened: not the `fs.base` folder of a case, nor its `.stdin`, `.body`, `.out`, `.effects`.
+//! Everything that is opened goes through `open`: the file must stay under the root once its
+//! links are resolved and be a regular file (never a named pipe, which would block). What is
+//! refused is not read and is found in `refused`, with the reason.
 //!
-//! Un dossier de cas absent donne zéro cas, pas une erreur; un `.toml` de cas illisible comme cas
-//! est une erreur, pour ne pas lire « aucun cas » à la place.
+//! A missing cases folder gives zero cases, not an error; a case `.toml` that cannot be read as
+//! a case is an error, so that it is not read as "no case".
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -24,27 +24,27 @@ use crate::walk::Canonical;
 
 use super::super::stays_inside;
 
-/// Le nom du fichier des cas d'une crate d'unité.
+/// The name of the cases file of a unit crate.
 const CASES: &str = "cases.jsonl";
 
-/// Ce que donne l'ouverture d'un fichier du dépôt.
+/// What opening a file of the repository gives.
 pub(crate) enum Opened {
-    /// Il n'existe pas (ni lui ni un lien): ce n'est pas un refus.
+    /// It does not exist (neither it nor a link): this is not a refusal.
     Absent,
     Text(String),
-    /// Il existe mais on ne l'a pas ouvert, avec pourquoi.
+    /// It exists but was not opened, with the reason.
     Refused(String),
 }
 
-/// Comme `Opened`, pour les octets: un fichier qui n'est pas du texte se lit quand même.
+/// Like `Opened`, for bytes: a file that is not text is still read.
 pub(crate) enum OpenedBytes {
     Absent,
     Bytes(Vec<u8>),
     Refused(String),
 }
 
-/// Ouvre `rel` sous `root` (canonique), seulement s'il y reste une fois ses liens résolus et si
-/// c'est un fichier ordinaire. Le seul endroit où cette garde est écrite: `open` en est le texte.
+/// Opens `rel` under `root` (canonical), only if it stays there once its links are resolved and
+/// if it is a regular file. The only place where this guard is written: `open` is its text form.
 pub(crate) fn open_bytes(root: &Path, rel: &str) -> OpenedBytes {
     let path = root.join(rel);
     match std::fs::symlink_metadata(&path) {
@@ -66,7 +66,7 @@ pub(crate) fn open_bytes(root: &Path, rel: &str) -> OpenedBytes {
     }
 }
 
-/// Le texte de `rel`, sous la même garde que `open_bytes`.
+/// The text of `rel`, under the same guard as `open_bytes`.
 pub(crate) fn open(root: &Path, rel: &str) -> Opened {
     match open_bytes(root, rel) {
         OpenedBytes::Absent => Opened::Absent,
@@ -78,8 +78,8 @@ pub(crate) fn open(root: &Path, rel: &str) -> Opened {
     }
 }
 
-/// Les noms des entrées de `rel` sous `root`, triés. Le dossier doit se résoudre sous la racine
-/// avant d'être listé; un dossier absent n'a aucune entrée.
+/// The names of the entries of `rel` under `root`, sorted. The folder must resolve under the
+/// root before it is listed; a missing folder has no entries.
 pub(crate) fn list(root: &Path, rel: &str) -> Result<Vec<String>, String> {
     let path = root.join(rel);
     match std::fs::symlink_metadata(&path) {
@@ -99,9 +99,9 @@ pub(crate) fn list(root: &Path, rel: &str) -> Result<Vec<String>, String> {
         let entry = entry.map_err(|e| format!("could not be listed: {e}"))?;
         match entry.file_name().into_string() {
             Ok(name) => names.push(name),
-            // Un nom qui n'est pas de l'UTF-8 ne s'écrit pas dans un chemin relatif: on ne
-            // rouvrirait pas l'entrée, alors que `replay` la lit. Le dossier entier est refusé,
-            // jamais listé sans elle.
+            // A name that is not UTF-8 cannot be written in a relative path: the entry would not
+            // be reopened, while `replay` reads it. The whole folder is refused, never listed
+            // without it.
             Err(name) => {
                 return Err(format!(
                     "holds an entry whose name is not UTF-8 (`{}`)",
@@ -114,15 +114,15 @@ pub(crate) fn list(root: &Path, rel: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Un cas d'une crate d'unité: sa ligne (à partir de 1) dans `cases.jsonl` et son contenu.
+/// A case of a unit crate: its line (from 1) in `cases.jsonl` and its content.
 pub(crate) struct UnitCase {
     pub line: usize,
     pub value: Value,
 }
 
-/// Une crate `bridge` du dépôt, avec ses cas.
+/// A `bridge` crate of the repository, with its cases.
 pub(crate) struct UnitCrate {
-    /// `rust/<nom>`, relatif au dépôt.
+    /// `rust/<name>`, relative to the repository.
     pub folder: String,
     pub manifest: Manifest,
     pub cases: Vec<UnitCase>,
@@ -137,20 +137,20 @@ impl UnitCrate {
 pub(crate) struct Sources {
     pub cli: Vec<RecordedCase>,
     pub http: Vec<RecordedRequest>,
-    /// La configuration de l'enregistrement de l'application, quand elle se lit.
+    /// The recording configuration of the application, when it can be read.
     pub config: Option<app::Config>,
     pub units: Vec<UnitCrate>,
-    /// Ce qu'on n'a pas ouvert: `chemin: raison`.
+    /// What was not opened: `path: reason`.
     pub refused: Vec<String>,
 }
 
 impl Sources {
-    /// Lit les cas du dépôt `root` (déjà canonique).
+    /// Reads the cases of the repository `root` (already canonical).
     pub(crate) fn read(root: &Path) -> Result<Self> {
-        // Une application commencée par `rust-anything new` range ses cas dans `spec/cases`, que
-        // `replay` lit à la place de `rust/app-cases` (`app::cases_dir`). Le registre ne lit que
-        // `rust/app-cases`: plutôt que de dire « aucun cas » d'un dépôt dont `replay` en rejoue,
-        // la lecture s'arrête, et ce qui en dépend bloque.
+        // An application started with `rust-anything new` keeps its cases in `spec/cases`, which
+        // `replay` reads instead of `rust/app-cases` (`app::cases_dir`). The registry reads only
+        // `rust/app-cases`: rather than say "no case" of a repository where `replay` replays
+        // some, the read stops, and whatever depends on it blocks.
         anyhow::ensure!(
             !crate::spec::is_new_app(root),
             "the recorded cases of this repository are in {} (an app started with `rust-anything new`), which the obligation registry does not read: it reads {CASES_DIR} only",
@@ -183,7 +183,7 @@ impl Sources {
         })
     }
 
-    /// Toutes les références de cas qui existent, pour valider les liaisons.
+    /// Every case reference that exists, to validate the bindings.
     pub fn references(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         out.extend(self.cli.iter().map(|c| format!("cli:{}", c.name)));
@@ -194,7 +194,7 @@ impl Sources {
         out
     }
 
-    /// Les cas qui existent mais n'exercent rien: un cas marqué `skipped`.
+    /// The cases that exist but exercise nothing: a case marked `skipped`.
     pub fn skipped(&self) -> BTreeSet<String> {
         self.cli
             .iter()
@@ -204,15 +204,15 @@ impl Sources {
     }
 }
 
-/// Les refus dans un ordre fixe, une seule ligne par refus: un même refus peut venir de deux
-/// lectures, et l'ordre de `read_dir` dépend du système de fichiers.
+/// The refusals in a fixed order, one line per refusal: the same refusal can come from two
+/// reads, and the order of `read_dir` depends on the file system.
 fn sorted_unique(mut refused: Vec<String>) -> Vec<String> {
     refused.sort();
     refused.dedup();
     refused
 }
 
-/// Les `.toml` du dossier `dir` (sans descendre dans les sous-dossiers), lus par `parse`.
+/// The `.toml` files of the folder `dir` (without descending into subfolders), read by `parse`.
 fn toml_cases<T>(
     root: &Path,
     dir: &str,
@@ -230,8 +230,8 @@ fn toml_cases<T>(
     for file in names.iter().filter(|n| n.ends_with(".toml")) {
         let rel = format!("{dir}/{file}");
         match open(root, &rel) {
-            // Un sous-dossier ou un tube nommé `x.toml` n'est pas un cas, mais on le dit: il est
-            // refusé sans être ouvert, comme tout ce qui n'est pas lu.
+            // A subfolder or a named pipe called `x.toml` is not a case, but it is reported: it
+            // is refused without being opened, like everything that is not read.
             Opened::Absent => {}
             Opened::Refused(why) => refused.push(format!("{rel}: {why}")),
             Opened::Text(text) => {
@@ -243,9 +243,10 @@ fn toml_cases<T>(
     Ok(out)
 }
 
-/// Les crates d'unité: `rust/*/rust-anything.json` de schéma `bridge@1` dont la racine désigne ce
-/// dépôt. Un manifeste d'un autre schéma (`app-cases`, `app`), illisible ou qui désigne un autre
-/// dépôt est ignoré: moins de cas lus, c'est plus d'obligations sans cas, le côté sûr.
+/// The unit crates: `rust/*/rust-anything.json` of schema `bridge@1` whose root names this
+/// repository. A manifest of another schema (`app-cases`, `app`), an unreadable one or one that
+/// names another repository is ignored: fewer cases read means more obligations without a case,
+/// the safe side.
 fn unit_crates(root: &Path, refused: &mut Vec<String>) -> Vec<UnitCrate> {
     let names = match list(root, "rust") {
         Ok(names) => names,
@@ -302,7 +303,7 @@ fn unit_crate(root: &Path, name: &str, refused: &mut Vec<String>) -> Option<Unit
     })
 }
 
-/// Les lignes de `cases.jsonl` qui sont des objets JSON; la ligne compte les lignes vides.
+/// The lines of `cases.jsonl` that are JSON objects; the line number counts blank lines.
 pub(crate) fn parse_cases(text: &str) -> Vec<UnitCase> {
     text.lines()
         .enumerate()
@@ -367,15 +368,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_with_an_entry_whose_name_is_not_utf8_is_refused_whole() {
-        // Une telle entrée ne se rouvre pas par un chemin relatif écrit en texte, et `replay` la
-        // lit: la sauter en silence laisserait un fichier attendu hors de tout examen.
+        // Such an entry cannot be reopened by a relative path written as text, and `replay`
+        // reads it: skipping it in silence would leave an expected file outside any examination.
         use std::os::unix::ffi::OsStrExt;
         let root = scratch("not-utf8");
         std::fs::create_dir_all(root.join("d")).unwrap();
         std::fs::write(root.join("d/ok.txt"), "x").unwrap();
         assert_eq!(list(&root, "d"), Ok(vec!["ok.txt".to_string()]));
         let odd = std::ffi::OsStr::from_bytes(b"\xff.txt");
-        // Un système de fichiers qui refuse ce nom (APFS) ne peut pas contenir le cas.
+        // A file system that refuses this name (APFS) cannot hold the case.
         if std::fs::write(root.join("d").join(odd), "x").is_err() {
             return;
         }
@@ -385,8 +386,8 @@ mod tests {
 
     #[test]
     fn cases_kept_where_the_registry_does_not_read_them_are_an_error() {
-        // `replay` lit `spec/cases` quand le dépôt est une application commencée par `new`
-        // (`app::cases_dir`); le registre ne lit que `rust/app-cases`.
+        // `replay` reads `spec/cases` when the repository is an application started with `new`
+        // (`app::cases_dir`); the registry reads only `rust/app-cases`.
         let root = scratch("new-app");
         let cases = root.join(crate::spec::CASES);
         std::fs::create_dir_all(&cases).unwrap();
@@ -398,7 +399,7 @@ mod tests {
         };
         assert!(err.contains(crate::spec::CASES), "{err}");
 
-        // Dès que `rust/app-cases` existe, `replay` lit ce dossier, et le registre aussi.
+        // As soon as `rust/app-cases` exists, `replay` reads that folder, and so does the registry.
         std::fs::create_dir_all(root.join(CASES_DIR)).unwrap();
         assert_eq!(app::cases_dir(&root), root.join(CASES_DIR));
         assert!(Sources::read(&root).is_ok());

@@ -1,10 +1,10 @@
-//! Détecteur de surface pour TypeScript/JavaScript: commandes, drapeaux, routes et variables
-//! d'environnement, lus dans l'arbre syntaxique (jamais dans le texte: chaînes et commentaires
-//! ne comptent pas).
+//! Surface detector for TypeScript/JavaScript: commands, flags, routes and environment
+//! variables, read from the syntax tree (never from the text: strings and comments do not
+//! count).
 //!
-//! Le détecteur échoue du côté sûr: un site vu mais impossible à énumérer (nom calculé, objet
-//! d'options passé en variable, `process.argv` lu à la main, serveur HTTP brut...) est listé dans
-//! `Surface::unresolved` avec sa raison, jamais ignoré.
+//! The detector fails on the safe side: a site that is seen but cannot be enumerated (computed
+//! name, options object passed as a variable, `process.argv` read by hand, raw HTTP server...)
+//! is listed in `Surface::unresolved` with its reason, never ignored.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,7 +44,7 @@ mod syntax;
 #[cfg(test)]
 mod tests;
 
-/// Les paquets d'analyse d'arguments qu'aucun détecteur ne lit.
+/// The argument-parsing packages that no detector reads.
 const UNSUPPORTED_PARSERS: &[&str] = &[
     "minimist",
     "meow",
@@ -65,7 +65,7 @@ const UNSUPPORTED_PARSERS: &[&str] = &[
     "getopts",
 ];
 
-/// Les frameworks de serveur dont on lit les routes (noms de paquet).
+/// The server frameworks whose routes are read (package names).
 const FRAMEWORKS: &[&str] = &[
     "express",
     "koa-router",
@@ -79,12 +79,11 @@ const FRAMEWORKS: &[&str] = &[
     "@hapi/hapi",
 ];
 
-/// Les modules HTTP de Node: leurs `createServer` sont des serveurs bruts.
+/// The HTTP modules of Node: their `createServer` calls are raw servers.
 const HTTP_MODULES: &[&str] = &["http", "https", "http2"];
 
-/// Les bibliothèques de configuration par l'environnement qu'aucun détecteur ne lit: les noms
-/// qu'elles lisent ne sont pas visibles. `dotenv` n'en fait pas partie: ses lectures passent par
-/// `process.env`.
+/// The environment configuration libraries that no detector reads: the names they read are not
+/// visible. `dotenv` is not one of them: its reads go through `process.env`.
 const ENV_LIBRARIES: &[&str] = &[
     "env-var",
     "envalid",
@@ -99,8 +98,8 @@ const ENV_LIBRARIES: &[&str] = &[
     "dotenv-flow",
 ];
 
-/// Les frameworks de serveur dont aucun détecteur ne lit les routes (paquets exacts). Next, Remix,
-/// SvelteKit et Nuxt n'y sont pas: leurs routes sont des fichiers, lus par `file_convention`.
+/// The server frameworks whose routes no detector reads (exact packages). Next, Remix,
+/// SvelteKit and Nuxt are not here: their routes are files, read by `file_convention`.
 const OTHER_SERVERS: &[&str] = &[
     "@nestjs/common",
     "@nestjs/core",
@@ -116,17 +115,17 @@ const OTHER_SERVERS: &[&str] = &[
     "moleculer",
 ];
 
-/// Les préfixes de paquets de la même famille (`@remix-run/node`, `apollo-server-express`...).
+/// The package prefixes of the same family (`@remix-run/node`, `apollo-server-express`...).
 const OTHER_SERVER_PREFIXES: &[&str] = &["apollo-server", "@elysiajs/", "@adonisjs/"];
 
-/// La profondeur maximale de toute récursion sur l'arbre: au-delà, le résultat est «non résolu».
+/// The maximum depth of any recursion on the tree: beyond it, the result is "unresolved".
 use super::facts::MAX_DEPTH;
 
-/// Les paquets de commander.
+/// The commander packages.
 const COMMANDER: &[&str] = &["commander", "@commander-js/extra-typings"];
 
-/// La surface déclarée par un fichier TS/JS (`path` relatif au dépôt, séparateurs `/`), lue sur
-/// une pile proportionnée au fichier.
+/// The surface declared by a TS/JS file (`path` relative to the repository, `/` separators),
+/// read on a stack sized to the file.
 pub(super) fn surface(path: &str, source: &str) -> Surface {
     super::facts::on_stack_for(source, &|| read_surface(path, source))
 }
@@ -156,12 +155,12 @@ fn read_surface(path: &str, source: &str) -> Surface {
     collector.finish()
 }
 
-/// Ce que les imports du fichier disent des bibliothèques en jeu.
+/// What the imports of the file say about the libraries in play.
 struct Libs {
     commander: bool,
     yargs: bool,
     util: bool,
-    /// Les paquets des frameworks de serveur importés.
+    /// The packages of the server frameworks that are imported.
     frameworks: Vec<&'static str>,
 }
 
@@ -185,62 +184,62 @@ impl Libs {
     }
 }
 
-/// Le visiteur: une seule passe, l'état des alias et des portées dans les champs.
+/// The visitor: a single pass, with the state of aliases and scopes in the fields.
 struct Collector {
     lines: Lines,
     imports: Imports,
     libs: Libs,
     out: Surface,
-    /// Variables qui portent une commande (`const show = program.command("show")`).
+    /// Variables that hold a command (`const show = program.command("show")`).
     commands: HashMap<String, cli::Scope>,
-    /// Variables qui portent une option construite (`const o = new Option("-p, --port")`).
+    /// Variables that hold a built option (`const o = new Option("-p, --port")`).
     options: HashMap<String, String>,
-    /// Portées des drapeaux des commandes yargs dont on lit le constructeur d'options, la plus
-    /// interne en dernier (`None`: la commande par défaut au premier niveau).
+    /// Flag scopes of the yargs commands whose options builder is read, the innermost last
+    /// (`None`: the default command at the first level).
     builder_scopes: Vec<Option<String>>,
-    /// Variables qui désignent tout l'environnement (`const env = process.env`).
+    /// Variables that stand for the whole environment (`const env = process.env`).
     env_aliases: HashSet<String>,
-    /// Débuts des expressions `process.env` transmises telles quelles à un processus enfant.
+    /// Starts of the `process.env` expressions passed as they are to a child process.
     forwarded: HashSet<u32>,
-    /// Lectures directes des arguments: (ligne, raison).
+    /// Direct reads of the arguments: (line, reason).
     argv_sites: Vec<(u32, &'static str)>,
-    /// Les noms qui désignent le module `process` (`import proc from 'process'`).
+    /// The names that stand for the `process` module (`import proc from 'process'`).
     process_names: HashSet<String>,
-    /// Les alias de l'environnement qui viennent de `import.meta.env` (constantes de Vite).
+    /// The environment aliases that come from `import.meta.env` (Vite constants).
     vite_aliases: HashSet<String>,
-    /// Les noms locaux de `env` importé de `hono/adapter`.
+    /// The local names of `env` imported from `hono/adapter`.
     hono_env: HashSet<String>,
-    /// Le site des liaisons lues par `c.env` (hono) est déjà signalé.
+    /// The site of the bindings read through `c.env` (hono) is already reported.
     hono_bindings_seen: bool,
-    /// Les noms importés de `process` sous le nom `argv`.
+    /// The names imported from `process` under the name `argv`.
     argv_names: HashSet<String>,
-    /// Débuts des lectures d'arguments passées telles quelles à un analyseur: pas un site.
+    /// Starts of the argument reads passed as they are to a parser: not a site.
     allowed_argv: HashSet<u32>,
-    /// Variables au pied desquelles on trouve commander ou yargs (l'analyseur ou son résultat).
+    /// Variables at the root of which commander or yargs is found (the parser or its result).
     parser_vars: HashSet<String>,
-    /// Variables qui portent l'objet analyseur lui-même (pas son résultat).
+    /// Variables that hold the parser object itself (not its result).
     parser_values: HashSet<String>,
-    /// Les lignes déjà signalées comme déclarant sur un analyseur venu d'ailleurs.
+    /// The lines already reported as declaring on a parser that comes from elsewhere.
     received_lines: HashSet<u32>,
-    /// Les bibliothèques sans détecteur déjà signalées (une fois chacune).
+    /// The libraries without a detector already reported (once each).
     reported_libs: HashSet<String>,
-    /// Variables qui portent le chemin de la requête (`const { pathname } = new URL(req.url)`).
+    /// Variables that hold the request path (`const { pathname } = new URL(req.url)`).
     path_aliases: HashSet<String>,
-    /// Variables qui portent une adresse construite sur ce chemin (`new URL(req.url, base)`).
+    /// Variables that hold an address built on that path (`new URL(req.url, base)`).
     url_aliases: HashSet<String>,
-    /// Le fichier importe un serveur: une comparaison du chemin de la requête y est un routage.
+    /// The file imports a server: a comparison of the request path there is routing.
     serves: bool,
-    /// Ce que chaque variable est, pour décider si `x.get("/p", h)` est une route.
+    /// What each variable is, to decide whether `x.get("/p", h)` is a route.
     origins: HashMap<String, routes::Origin>,
-    /// Les sous-commandes passées à `addCommand` (qui les distingue du programme racine).
+    /// The subcommands passed to `addCommand` (which tells them apart from the root program).
     added: cli::Added,
-    /// Le nombre de liaisons de chaque nom: au-delà d'une, son origine n'est pas prouvée.
+    /// The number of bindings of each name: beyond one, its origin is not proven.
     bindings: Bindings,
-    /// Les constantes de texte, les fonctions et les méthodes de routage détachées du fichier.
+    /// The text constants, the functions and the routing methods detached from the file.
     constants: Constants,
-    /// Les alias de commande lus (`.alias("x")`): commande, alias, ligne. Rattachés à la fin.
+    /// The command aliases read (`.alias("x")`): command, alias, line. Attached at the end.
     pending_aliases: Vec<(String, Vec<String>, u32)>,
-    /// Les objets de routage créés ici, leurs montages et les routes lues, listées à la fin.
+    /// The routing objects created here, their mounts and the routes read, listed at the end.
     mounts: mounts::Mounts,
 }
 
@@ -327,8 +326,8 @@ impl Collector {
         });
     }
 
-    /// Un nom importé est employé (pas seulement importé): l'analyseur sert, même sans rien
-    /// déclarer, et une bibliothèque sans détecteur est un site non énuméré.
+    /// An imported name is used (not only imported): the parser is in use, even without
+    /// declaring anything, and a library without a detector is an unenumerated site.
     fn note_use(&mut self, name: &str, span: Span) {
         let Some(package) = self.imports.package_for(name) else {
             return;
@@ -338,7 +337,7 @@ impl Collector {
         self.library_used(&package, line);
     }
 
-    /// L'effet de l'emploi d'une bibliothèque, quelle que soit la façon dont on l'atteint.
+    /// The effect of using a library, whatever way it is reached.
     fn library_used(&mut self, package: &str, line: u32) {
         if COMMANDER.contains(&package) {
             self.recognise_cli("commander");
@@ -359,7 +358,7 @@ impl Collector {
         }
     }
 
-    /// Un analyseur d'arguments est employé: commandes et drapeaux sont tous deux couverts.
+    /// An argument parser is used: commands and flags are both covered.
     fn recognise_cli(&mut self, library: &str) {
         self.recognise(Family::Command, library);
         self.recognise(Family::Flag, library);
@@ -369,7 +368,7 @@ impl Collector {
         self.out.recognised.insert((family, library.to_string()));
     }
 
-    /// Les sites qu'on ne peut juger qu'une fois tout le fichier lu.
+    /// The sites that can only be judged once the whole file is read.
     fn finish(mut self) -> Surface {
         self.emit_routes();
         self.attach_aliases();
@@ -423,10 +422,10 @@ impl<'a> Visit<'a> for Collector {
         walk::walk_identifier_reference(self, it);
     }
 
-    // Les positions de type et les listes d'export ne font pas «utiliser» un analyseur: un import
-    // qui ne sert qu'à typer ne prouve rien.
-    // Seule exception: une bibliothèque d'environnement ou de serveur sans détecteur, dont un type
-    // (`ConfigService`) suffit à prouver l'usage.
+    // Type positions and export lists do not "use" a parser: an import that only serves to type
+    // proves nothing.
+    // The one exception: an environment or server library without a detector, for which a type
+    // (`ConfigService`) is enough to prove use.
     fn visit_ts_type_reference(&mut self, it: &TSTypeReference<'a>) {
         if let TSTypeName::IdentifierReference(id) = &it.type_name
             && let Some(package) = self.imports.package_for(id.name.as_str())

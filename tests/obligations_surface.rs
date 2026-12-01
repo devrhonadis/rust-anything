@@ -1,12 +1,12 @@
-//! La surface lue par les détecteurs, de bout en bout: les formes qu'une relecture a trouvées
-//! perdues en silence (alias de l'environnement, argv lu à côté d'un parseur, routeur venu d'un
-//! autre module, routage par fichiers ou à la main, bibliothèques sans détecteur).
+//! The surface read by the detectors, end to end: the forms that a review found lost in silence
+//! (environment aliases, argv read next to a parser, a router coming from another module, routing
+//! by files or by hand, libraries without a detector).
 
 use std::path::PathBuf;
 
 use rust_anything::obligations::{self, Completeness, Family, Ledger};
 
-/// Un dépôt jetable contenant `files`, supprimé à la fin du test.
+/// A throwaway repository containing `files`, removed at the end of the test.
 struct Repo(PathBuf);
 
 impl Repo {
@@ -53,7 +53,7 @@ fn completeness(ledger: &Ledger, family: Family) -> Completeness {
         .completeness
 }
 
-/// Les sites non énumérés d'une famille: (fichier:ligne, raison).
+/// The unenumerated sites of a family: (file:line, reason).
 fn sites(ledger: &Ledger, family: Family) -> Vec<(&str, &str)> {
     ledger
         .unresolved
@@ -147,7 +147,7 @@ fn argv_read_by_hand_next_to_a_parser_keeps_commands_and_flags_from_complete() {
             Completeness::Partial,
             "{family:?}"
         );
-        // La lecture de la ligne 2 est un site; `program.parse(process.argv)` n'en est pas un.
+        // The read on line 2 is a site; `program.parse(process.argv)` is not one.
         assert_eq!(
             sites(&ledger, family),
             [("src/cli.ts:2", "process.argv is read directly")],
@@ -245,7 +245,7 @@ fn a_ui_component_of_a_file_routed_framework_is_not_a_route_site() {
         "next-ui",
         &[
             ("package.json", PACKAGE),
-            // Un fichier lu (les `.tsx` de composants ne le sont pas) hors de toute convention.
+            // A file that is read (component `.tsx` files are not) outside any convention.
             (
                 "src/links.ts",
                 "import Link from 'next/link';\nexport const HomeLink = Link;\n",
@@ -284,7 +284,7 @@ fn python_argv_read_next_to_argparse_keeps_commands_and_flags_from_complete() {
         ],
     );
     let ledger = repo.ledger();
-    // Le positionnel porte ses chevrons, comme côté TypeScript.
+    // The positional carries its angle brackets, as on the TypeScript side.
     assert_eq!(
         ids(&ledger, Family::Flag),
         ["flag:tool/cli.py#--out", "flag:tool/cli.py#<path>"]
@@ -351,7 +351,7 @@ fn a_click_command_nobody_attaches_or_calls_scopes_its_flags_and_is_no_command()
         ],
     );
     let ledger = repo.ledger();
-    // Rien ne dit que `first` est une sous-commande: la nommer serait une fausse obligation.
+    // Nothing says that `first` is a subcommand: naming it would be a false obligation.
     assert!(
         ids(&ledger, Family::Command).is_empty(),
         "{:?}",

@@ -1,4 +1,4 @@
-//! Les règles du détecteur, sur des extraits de code en ligne.
+//! The detector's rules, on inline code snippets.
 
 use super::surface;
 use crate::obligations::Family;
@@ -8,7 +8,7 @@ fn run(source: &str) -> Surface {
     surface("src/app.ts", source)
 }
 
-/// Les éléments d'une famille, `portée/nom` quand le drapeau a une commande, triés.
+/// The items of a family, sorted, as `scope/name` when the flag has a command.
 fn items(s: &Surface, family: Family) -> Vec<String> {
     let mut out: Vec<String> = s
         .found
@@ -42,7 +42,7 @@ fn nothing_unresolved(s: &Surface) {
     assert!(s.unresolved.is_empty(), "{:?}", s.unresolved);
 }
 
-// --- variables d'environnement ---
+// --- environment variables ---
 
 #[test]
 fn env_reads_in_every_form() {
@@ -156,8 +156,8 @@ fn forwarding_the_environment_to_a_child_process_is_not_reported() {
 
 #[test]
 fn the_forwarding_exception_is_narrow() {
-    // Seule l'option `env` d'un lanceur de processus transmet l'objet sans le lire; ailleurs,
-    // sous un autre nom ou dans une propriété, l'objet entier est un site.
+    // Only the `env` option of a process launcher passes the object on without reading it;
+    // anywhere else, under another name or in a property, the whole object is a site.
     for source in [
         "const config = { env: process.env };",
         "log({ env: process.env });",
@@ -223,7 +223,7 @@ fn commander_commands_and_scoped_flags() {
         ]
     );
     assert_eq!(items(&s, Family::Env), ["TOKEN"]);
-    // `clone` est une sous-commande exécutable: ses drapeaux sont ceux d'un autre programme.
+    // `clone` is an executable subcommand: its flags belong to another program.
     assert_eq!(
         reasons(&s, Family::Flag),
         ["flags of executable subcommand clone are read by another executable"]
@@ -347,7 +347,7 @@ fn yargs_commands_and_flags() {
           .command("$0", "default")
           .parse();
     "#);
-    // `$0` est la commande par défaut: pas une commande nommée.
+    // `$0` is the default command, not a named command.
     assert_eq!(items(&s, Family::Command), ["build", "lint", "serve"]);
     assert_eq!(
         items(&s, Family::Flag),
@@ -363,7 +363,7 @@ fn yargs_commands_and_flags() {
             "<skip>",
             "lint/--fix",
             "lint/<file>",
-            // `.option("port")` décrit le positionnel `[port]` de `serve`, pas un drapeau.
+            // `.option("port")` describes the positional `[port]` of `serve`, not a flag.
             "serve/--tls",
             "serve/[port]"
         ]
@@ -405,7 +405,7 @@ fn yargs_dynamic_sites_are_unresolved() {
         yargs.env("APP");
     "#);
     assert_eq!(reasons(&s, Family::Command).len(), 3);
-    // `commandDir` et le module de commande cachent aussi les drapeaux qu'ils déclarent.
+    // `commandDir` and the command module also hide the flags they declare.
     assert_eq!(reasons(&s, Family::Flag).len(), 5);
     assert_eq!(reasons(&s, Family::Env).len(), 1);
 }
@@ -446,7 +446,7 @@ fn parse_args_without_the_util_import_is_ignored() {
     assert!(s.found.is_empty());
 }
 
-// --- arguments à la main et analyseurs sans détecteur ---
+// --- hand-read arguments and parsers without a detector ---
 
 #[test]
 fn raw_argv_is_unresolved_without_a_parser() {
@@ -498,7 +498,7 @@ fn parsers_without_a_detector_are_reported_once_at_the_import() {
         [
             (Family::Flag, 1, reason),
             (Family::Command, 1, reason),
-            // L'argv passé à une fonction qu'on ne lit pas est aussi une lecture à la main.
+            // An argv passed to a function we do not read is also a hand-read.
             (Family::Flag, 3, "process.argv is read directly"),
             (Family::Command, 3, "process.argv is read directly"),
         ]
@@ -681,8 +681,8 @@ fn hono_routes_on_mount_and_base_path() {
         items(&s, Family::Route),
         ["GET /", "GET /multi", "POST /multi"]
     );
-    // `books` vient d'ailleurs: son préfixe reste un site. `basePath` sur une application créée
-    // ici est suivi, il ne laisse rien.
+    // `books` comes from elsewhere: its prefix stays a site. `basePath` on an application
+    // created here is followed and leaves nothing behind.
     assert_eq!(
         reasons(&s, Family::Route),
         ["routes are mounted under a prefix \"/books\"; listed paths under it are relative"]
@@ -697,8 +697,8 @@ fn koa_router_named_routes_and_prefix() {
         router.get("user", "/users/:id", handler);
         router.get("/plain", handler);
     "#);
-    // Le préfixe littéral du routeur est composé; le routeur n'est pas monté ici, ses chemins
-    // restent relatifs au montage d'un autre fichier.
+    // The router's literal prefix is composed in; the router is not mounted here, so its paths
+    // stay relative to the mount in another file.
     assert_eq!(
         items(&s, Family::Route),
         ["GET /api/plain", "GET /api/users/:id"]
@@ -759,7 +759,7 @@ fn net_create_server_is_not_an_http_server() {
     nothing_unresolved(&s);
 }
 
-// --- tolérance et formats ---
+// --- tolerance and formats ---
 
 #[test]
 fn tsx_and_mjs_paths_are_parsed() {
@@ -867,7 +867,7 @@ fn recognised_names_libraries_consistently() {
     }
 }
 
-// --- origine du récepteur d'une route ---
+// --- origin of a route's receiver ---
 
 #[test]
 fn a_receiver_made_by_the_framework_is_a_route_literal_or_not() {
@@ -934,9 +934,9 @@ fn a_receiver_of_unknown_origin_is_a_route_when_the_call_has_a_route_shape() {
           other.get("accept", handler);
         }
     "#);
-    // Sur un objet d'origine inconnue, seules des données littérales après le chemin en font un
-    // simple accès (`other.get("/not-a-route", 0)`); un gestionnaire garde la route, marquée, et
-    // un chemin calculé dans un fichier d'express est un site.
+    // On an object of unknown origin, only literal data after the path makes it a plain
+    // access (`other.get("/not-a-route", 0)`); a handler keeps the route, marked, and a
+    // computed path in an express file is a site.
     assert_eq!(items(&s, Family::Route), ["GET /imported", "GET /lit"]);
     assert_eq!(
         detail(&s, Family::Route, "GET /lit").as_deref(),
@@ -952,7 +952,7 @@ fn a_receiver_of_unknown_origin_is_a_route_when_the_call_has_a_route_shape() {
     );
 }
 
-// --- constantes de Vite ---
+// --- Vite constants ---
 
 #[test]
 fn vite_constants_are_not_environment_variables_but_everything_else_is() {
@@ -974,7 +974,7 @@ fn vite_constants_are_not_environment_variables_but_everything_else_is() {
     nothing_unresolved(&s);
 }
 
-// --- addCommand: chemin du parent ---
+// --- addCommand: the parent's path ---
 
 #[test]
 fn add_command_names_the_sub_command_under_its_parent() {
@@ -1018,7 +1018,7 @@ fn add_command_with_an_unknown_parent_or_name_is_unresolved_not_guessed() {
     assert_eq!(reasons(&s, Family::Command).len(), 4);
 }
 
-// --- arguments bruts: la raison nomme la source ---
+// --- raw arguments: the reason names the source ---
 
 #[test]
 fn raw_argument_reasons_name_their_source_under_command_and_flag() {
@@ -1037,7 +1037,7 @@ fn raw_argument_reasons_name_their_source_under_command_and_flag() {
     }
 }
 
-// --- environnement non énumérable ---
+// --- non-enumerable environment ---
 
 #[test]
 fn each_non_enumerable_environment_use_is_one_unresolved_env_site() {
@@ -1058,7 +1058,7 @@ fn each_non_enumerable_environment_use_is_one_unresolved_env_site() {
     }
 }
 
-// --- `recognised`: un analyseur employé, même sans rien déclarer ---
+// --- `recognised`: a parser in use, even when it declares nothing ---
 
 fn has(s: &Surface, family: Family, library: &str) -> bool {
     s.recognised.contains(&(family, library.to_string()))
@@ -1154,7 +1154,7 @@ fn parse_args_with_positionals_or_unknown_ones_leaves_commands_unresolved() {
     }
 }
 
-// --- une origine n'est prouvée que pour un nom lié une seule fois ---
+// --- an origin is proven only for a name bound once ---
 
 #[test]
 fn a_name_bound_twice_has_no_proven_origin() {
@@ -1189,8 +1189,8 @@ fn a_reassignment_to_another_origin_makes_the_origin_unknown() {
     let s = run(
         "import express from 'express'; let x; x = new Map(); x = express(); x.get('/a', h); x.get(p, h);",
     );
-    // Origine inconnue: la forme d'une route suffit pour la lister, marquée, un chemin calculé est
-    // non énuméré.
+    // Unknown origin: the shape of a route is enough to list it, marked; a computed path is
+    // not enumerated.
     assert_eq!(items(&s, Family::Route), ["GET /a"]);
     assert_eq!(
         detail(&s, Family::Route, "GET /a").as_deref(),
@@ -1220,7 +1220,7 @@ fn a_command_variable_bound_twice_carries_no_guessed_scope() {
     assert_eq!(items(&s, Family::Flag), ["serve/--port"]);
 }
 
-// --- 1. environnement: formes qui ne passaient pas par `process.env.X` ---
+// --- 1. environment: forms that did not go through `process.env.X` ---
 
 fn env_names(source: &str) -> Vec<String> {
     items(&run(source), Family::Env)
@@ -1327,7 +1327,7 @@ fn env_libraries_without_a_detector_are_reported_at_use_only() {
     assert_eq!(items(&s, Family::Env), ["A"]);
 }
 
-// --- 2. argv à côté d'un analyseur ---
+// --- 2. argv next to a parser ---
 
 #[test]
 fn argv_read_by_hand_next_to_a_parser_is_reported() {
@@ -1388,7 +1388,7 @@ fn argv_given_to_something_else_than_the_parser_is_a_site() {
     assert_eq!(reasons(&s, Family::Flag), ["process.argv is read directly"]);
 }
 
-// --- 3. routes sur un récepteur d'origine inconnue, dans tout fichier ---
+// --- 3. routes on a receiver of unknown origin, in any file ---
 
 #[test]
 fn a_router_required_from_another_file_gives_routes_without_a_framework_import() {
@@ -1408,15 +1408,16 @@ fn a_router_required_from_another_file_gives_routes_without_a_framework_import()
 fn a_computed_path_on_an_unknown_object_is_a_site_unless_a_literal_follows() {
     let s = run("import router from './router';\nrouter.get(path, (req, res) => {});");
     assert_eq!(reasons(&s, Family::Route).len(), 1);
-    // Un simple nom peut être un gestionnaire (`app.get(CHEMIN, liste)`): un site, quitte à en
-    // faire un de trop pour `map.get(clé, repli)`. Un littéral n'est jamais une fonction.
+    // A plain name can be a handler (`app.get(PATH, list)`): a site, even if that makes one
+    // too many for `map.get(key, fallback)`. A literal is never a function.
     let s = run("const map = getMap();\nmap.get(key, cb);\nmap.get(key, 3);\nmap.get(key, { a });");
     assert_eq!(
         reasons(&s, Family::Route),
         ["route path is not a string literal"]
     );
     assert!(s.found.is_empty());
-    // Le routeur reçu en paramètre d'un fichier sans framework, avec ou sans autre paquet.
+    // The router received as a parameter in a file without a framework, with or without
+    // another package.
     for source in [
         "module.exports = (app) => { app.post(ROUTES.login, login); };",
         "const _ = require('lodash');\nmodule.exports = (app) => { app.post(ROUTES.login, login); };",
@@ -1427,7 +1428,7 @@ fn a_computed_path_on_an_unknown_object_is_a_site_unless_a_literal_follows() {
         assert_eq!(reasons(&s, Family::Route).len(), 1, "{source}");
         assert!(s.found.is_empty(), "{source}");
     }
-    // fastify: le gestionnaire est dans l'objet d'options.
+    // fastify: the handler is in the options object.
     let s = run("module.exports = async (fastify) => { fastify.get('/x', { schema, handler }); };");
     assert_eq!(items(&s, Family::Route), ["GET /x"]);
     let s = run("module.exports = async (fastify) => { fastify.get(path, { handler }); };");
@@ -1446,7 +1447,7 @@ fn a_literal_without_leading_slash_on_an_unknown_receiver_is_ignored() {
     nothing_unresolved(&s);
 }
 
-// --- 4. serveurs sans détecteur et routage à la main ---
+// --- 4. servers without a detector and hand-written routing ---
 
 #[test]
 fn servers_without_a_detector_are_reported_at_use() {
@@ -1575,7 +1576,7 @@ fn a_raw_http_server_is_still_reported() {
     );
 }
 
-// --- 5. positionnels ---
+// --- 5. positionals ---
 
 fn positionals(s: &Surface) -> Vec<String> {
     s.found
@@ -1628,7 +1629,7 @@ fn yargs_positionals_come_from_the_command_and_from_positional() {
     nothing_unresolved(&s);
 }
 
-// --- 6. profondeur ---
+// --- 6. depth ---
 
 #[test]
 fn a_very_deep_chain_gives_unresolved_sites_not_a_crash() {
@@ -1637,7 +1638,7 @@ fn a_very_deep_chain_gives_unresolved_sites_not_a_crash() {
         "import {{ program }} from 'commander'; const c = program.command('a'){chain};"
     ));
     assert!(!s.found.iter().any(|f| f.name == "--x" && f.scope.is_none()));
-    // Les options au-delà de la borne n'ont plus de portée connue: elles sont non énumérées.
+    // Options beyond the bound no longer have a known scope: they are not enumerated.
     assert!(!reasons(&s, Family::Flag).is_empty());
     assert!(items(&s, Family::Flag).len() < 300);
     let routes = ".get('/a', h)".repeat(300);
@@ -1750,7 +1751,7 @@ export const m = (request) => request.nextUrl.pathname === '/a';");
     );
 }
 
-// --- profondeur réelle: des milliers de niveaux, sur la pile par défaut d'un test ---
+// --- real depth: thousands of levels, on a test's default stack ---
 
 #[test]
 fn a_member_chain_of_twenty_thousand_levels_does_not_overflow() {
@@ -1784,7 +1785,7 @@ program{chain};"
     assert!(!reasons(&s, Family::Flag).is_empty());
 }
 
-// --- relecture: formes de déclaration que le détecteur ne lisait pas ---
+// --- re-read: declaration forms the detector did not read ---
 
 fn run_js(source: &str) -> Surface {
     surface("src/app.js", source)
@@ -1798,8 +1799,8 @@ const NOT_LITERAL_PREFIX: &str = "routes are mounted under a prefix that is not 
 
 #[test]
 fn a_prefix_held_by_a_constant_or_an_array_is_a_mount_site() {
-    // Le constat: une seule obligation `GET /users` et aucun site, alors que la route est
-    // servie sous `/api/v1`, `/admin` et `/staff`.
+    // The finding: a single `GET /users` obligation and no site, although the route is
+    // served under `/api/v1`, `/admin` and `/staff`.
     let s = run_js(
         "const express = require('express');
 const users = require('./users');
@@ -1853,7 +1854,7 @@ app.use({prefix}, users);"
             s.unresolved
         );
     }
-    // Hors d'un fichier de framework, sur un routeur reçu en paramètre.
+    // Outside a framework file, on a router received as a parameter.
     let s = run("import { PREFIX } from './config';
 export default (router) => { router.use(PREFIX, sub); };");
     assert_eq!(
@@ -1933,7 +1934,7 @@ server.del('/b', h);");
 
 #[test]
 fn a_rarer_method_on_an_object_of_unknown_origin_is_a_site_not_a_route() {
-    // `fs.copy`, `client.lock`: le nom d'une méthode HTTP rare sert aussi ailleurs.
+    // `fs.copy`, `client.lock`: the name of a rare HTTP method is used elsewhere too.
     let s = run("import express from 'express';
 export function setup(fs, router) {
   router.copy('/a', handler);
@@ -1963,8 +1964,8 @@ router.fetch('/y', init);");
             "route-shaped call to .anything() on a server framework object, a method the detector does not read"
         ]
     );
-    // Les méthodes connues pour ne pas déclarer de route, et un premier argument qui n'est pas un
-    // chemin, ne font rien.
+    // Methods known not to declare a route, and a first argument that is not a path, do
+    // nothing.
     let s = run("import express from 'express';
 const app = express();
 app.listen('/tmp/app.sock', () => {});
@@ -1984,7 +1985,7 @@ router.redirect('home', '/new');
 router.redirect(OLD, '/new');
 export default async (ctx) => { ctx.redirect('/login'); };");
     assert_eq!(items(&s, Family::Route), ["ALL /old"]);
-    // Le routeur n'est monté nulle part ici: le chemin est relatif à son montage.
+    // The router is not mounted anywhere here: the path is relative to its mount.
     assert_eq!(
         detail(&s, Family::Route, "ALL /old").as_deref(),
         Some("redirect to /new; relative to a mount prefix that was not read")
@@ -2049,7 +2050,7 @@ get(path, h);
 app.use.call(app, '/x', r);");
     assert!(items(&s, Family::Route).is_empty(), "{:?}", s.found);
     assert_eq!(reasons(&s, Family::Route).len(), 5, "{:?}", s.unresolved);
-    // Témoin: `bind` et `call` hors d'un objet de framework ne sont pas des routes.
+    // Control: `bind` and `call` outside a framework object are not routes.
     let s = run("import express from 'express';
 const m = new Map();
 const g = m.get.bind(m);
@@ -2123,7 +2124,7 @@ app.register(plugin);");
     );
 }
 
-// --- variables développées par un shell ---
+// --- variables expanded by a shell ---
 
 #[test]
 fn variables_expanded_by_a_shell_command_are_obligations() {
@@ -2242,7 +2243,7 @@ fn shell_text_that_is_not_an_environment_variable_is_not_listed() {
     );
 }
 
-// --- `process` importé dynamiquement ---
+// --- `process` imported dynamically ---
 
 #[test]
 fn a_dynamically_imported_process_reads_the_environment() {
@@ -2275,7 +2276,7 @@ fn a_dynamically_imported_process_passed_on_is_a_site() {
             s.unresolved
         );
     }
-    // Témoin: un autre module importé dynamiquement n'est pas `process`.
+    // Control: another dynamically imported module is not `process`.
     let s = run("const p = await import('./process.js'); p.env.X;");
     assert!(items(&s, Family::Env).is_empty());
 }
@@ -2301,7 +2302,7 @@ const h = Bun.env.H;");
     assert_eq!(reasons(&s, Family::Env).len(), 2, "{:?}", s.unresolved);
 }
 
-// --- code évalué ---
+// --- evaluated code ---
 
 #[test]
 fn code_passed_as_a_string_is_a_site_in_every_surface_family() {
@@ -2325,7 +2326,7 @@ fn code_passed_as_a_string_is_a_site_in_every_surface_family() {
             );
         }
     }
-    // Témoins: une fonction locale nommée `eval`, une méthode `.eval` d'un autre objet.
+    // Controls: a local function named `eval`, an `.eval` method of another object.
     for source in [
         "function evaluate(eval) { return eval(x); }",
         "redis.eval(script, 0);",
@@ -2337,7 +2338,7 @@ fn code_passed_as_a_string_is_a_site_in_every_surface_family() {
     }
 }
 
-// --- commander: alias et aide ---
+// --- commander: aliases and help ---
 
 #[test]
 fn commander_aliases_and_help_command_are_listed() {
@@ -2391,7 +2392,7 @@ program.parse();");
     assert_eq!(items(&s, Family::Command), ["list", "remove"]);
 }
 
-// --- préfixes de montage lus dans le même fichier ---
+// --- mount prefixes read in the same file ---
 
 #[test]
 fn an_express_router_mounted_in_the_same_file_takes_the_prefix_whatever_the_order() {
@@ -2509,7 +2510,7 @@ fn a_fastify_prefix_without_a_leading_slash_gets_one() {
 
 #[test]
 fn fastify_joins_the_route_once_under_the_composed_prefix() {
-    // fastify sert `/v1/`, pas `/v1`: le préfixe composé `/v1/` garde sa barre finale.
+    // fastify serves `/v1/`, not `/v1`: the composed prefix `/v1/` keeps its trailing slash.
     let s = run(r#"
         import Fastify from "fastify";
         const app = Fastify();
@@ -2526,7 +2527,7 @@ fn fastify_joins_the_route_once_under_the_composed_prefix() {
 
 #[test]
 fn a_fastify_join_that_depends_on_the_major_version_is_a_site() {
-    // `/v1/` au-dessus de `x`: `/v1//x/c` sous fastify 4, `/v1/x/c` sous fastify 5.
+    // `/v1/` above `x`: `/v1//x/c` under fastify 4, `/v1/x/c` under fastify 5.
     let s = run(r#"
         import Fastify from "fastify";
         const app = Fastify();
@@ -2618,7 +2619,7 @@ fn hono_base_path_and_route_are_composed() {
     nothing_unresolved(&s);
 }
 
-// --- hono: `env(c)` et `c.env` ---
+// --- hono: `env(c)` and `c.env` ---
 
 #[test]
 fn hono_adapter_env_reads_are_named() {
@@ -2667,7 +2668,7 @@ fn hono_bindings_read_through_c_env_leave_one_site_per_file() {
     );
 }
 
-// --- yargs: la commande par défaut ---
+// --- yargs: the default command ---
 
 #[test]
 fn a_yargs_default_command_is_top_level() {
@@ -2690,7 +2691,7 @@ fn a_yargs_default_command_is_top_level() {
     );
 }
 
-// --- routes sur un objet d'origine inconnue ---
+// --- routes on an object of unknown origin ---
 
 #[test]
 fn literal_arguments_on_an_unknown_receiver_are_not_a_route() {

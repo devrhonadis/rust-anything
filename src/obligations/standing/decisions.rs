@@ -1,12 +1,12 @@
-//! Les décisions humaines: `rust/obligations-decisions.toml`, hors du registre régénéré. L'outil
-//! l'écrit (`obligations waive`, `obligations attest`) et une personne peut le lire et le corriger.
+//! The human decisions: `rust/obligations-decisions.toml`, outside the regenerated registry. The
+//! tool writes it (`obligations waive`, `obligations attest`) and a person can read and fix it.
 //!
 //! ```toml
 //! [[waive]]
 //! adr = "ADR-012"
 //! date = "2026-11-26"
 //! reason = "internal helpers of a CLI, reached through the commands"
-//! pattern = "export:*"          # facultatif: ce qui a été tapé
+//! pattern = "export:*"          # optional: what was typed
 //! items = ["export:src/a.ts#f", "export:src/b.ts#g"]
 //!
 //! [[attest]]
@@ -20,10 +20,9 @@
 //! fingerprint = "9f3a0c1d2b4e5f60"
 //! ```
 //!
-//! Le fichier est lu strictement, toutes les fautes d'un coup, comme les liaisons: une décision
-//! fausse ferait passer pour levé ce qui bloque. Rien n'est appliqué s'il y a une faute. Chaque
-//! entrée nomme un ADR qui doit être titré dans `rust/DECISIONS.md`: une levée ne tient qu'avec sa
-//! décision écrite.
+//! The file is read strictly, all faults at once, like the bindings: a wrong decision would make
+//! what blocks pass for waived. Nothing is applied if there is a fault. Each entry names an ADR
+//! that must be titled in `rust/DECISIONS.md`: a waiver only holds with its written decision.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -35,7 +34,7 @@ use super::super::evidence::{Opened, open};
 use super::super::{Completeness, Family};
 use super::adr;
 
-/// Le fichier des décisions, depuis la racine du dépôt.
+/// The decisions file, from the repository root.
 pub const DECISIONS_FILE: &str = "rust/obligations-decisions.toml";
 
 const WAIVE_KEYS: [&str; 5] = ["adr", "date", "reason", "pattern", "items"];
@@ -50,18 +49,18 @@ const ATTEST_KEYS: [&str; 8] = [
     "fingerprint",
 ];
 
-/// Des obligations qu'une personne lève, avec son ADR.
+/// Obligations that a person waives, with its ADR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waive {
     pub adr: String,
     pub date: String,
     pub reason: String,
-    /// Ce qui a été tapé, quand c'était un motif.
+    /// What was typed, when it was a pattern.
     pub pattern: Option<String>,
     pub items: Vec<String>,
 }
 
-/// L'état d'une famille qu'une personne atteste, avec son ADR.
+/// The state of a family that a person attests, with its ADR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attest {
     pub adr: String,
@@ -74,7 +73,7 @@ pub struct Attest {
     pub fingerprint: String,
 }
 
-/// Toutes les décisions du fichier, dans son ordre.
+/// All the decisions of the file, in its order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Decisions {
     pub waives: Vec<Waive>,
@@ -82,7 +81,7 @@ pub struct Decisions {
 }
 
 impl Decisions {
-    /// Chaque identifiant levé, avec l'ADR de la décision.
+    /// Each waived id, with the ADR of the decision.
     pub fn waived(&self) -> BTreeMap<&str, &Waive> {
         let mut out = BTreeMap::new();
         for w in &self.waives {
@@ -93,15 +92,15 @@ impl Decisions {
         out
     }
 
-    /// L'attestation qui compte pour une famille: la dernière écrite. Une plus récente remplace
-    /// une périmée sans la supprimer, pour que le fichier garde l'histoire.
+    /// The attestation that counts for a family: the last one written. A newer one replaces a
+    /// stale one without deleting it, so the file keeps the history.
     pub fn attestation(&self, family: Family) -> Option<&Attest> {
         self.attests.iter().rev().find(|a| a.family == family)
     }
 }
 
-/// Les décisions du dépôt `root` (déjà canonique). Un fichier absent ne décide rien; un fichier
-/// qui ne s'ouvre pas ou qui est faux est une erreur qui liste ses fautes.
+/// The decisions of the repository `root` (already canonical). A missing file decides nothing; a
+/// file that does not open or that is wrong is an error that lists its faults.
 pub(super) fn read(root: &Path) -> Result<Decisions> {
     let text = match open(root, DECISIONS_FILE) {
         Opened::Absent => return Ok(Decisions::default()),
@@ -112,8 +111,8 @@ pub(super) fn read(root: &Path) -> Result<Decisions> {
     parse(&text, &journal)
 }
 
-/// Une raison: une phrase, sur une ligne. Les refus de la ligne de commande et les fautes du
-/// fichier passent par ici.
+/// A reason: one sentence, on one line. The command line's refusals and the file's faults go
+/// through here.
 pub(super) fn reason_fault(reason: &str) -> Option<&'static str> {
     if reason.trim().is_empty() {
         Some("the reason is empty: say why")
@@ -149,8 +148,8 @@ fn parse(text: &str, journal: &adr::Journal) -> Result<Decisions> {
             let head = head(table, journal, what, &mut fault);
             if key == "waive" {
                 if let Some(w) = waive(table, head, &mut fault) {
-                    // La section citée doit nommer ce que la levée décide: le premier
-                    // identifiant, qui est le premier que `waive` écrit.
+                    // The cited section must name what the waiver decides: the first id,
+                    // which is the first one `waive` writes.
                     if let Some(first) = w.items.first() {
                         names_what(journal, &w.adr, first, &mut fault);
                     }
@@ -170,7 +169,7 @@ fn parse(text: &str, journal: &adr::Journal) -> Result<Decisions> {
     bail!("invalid {DECISIONS_FILE}:{list}")
 }
 
-/// Les champs que les deux sortes d'entrées ont en commun: l'ADR, la date et la raison.
+/// The fields both kinds of entries have in common: the ADR, the date and the reason.
 struct Head {
     adr: String,
     date: String,
@@ -184,9 +183,9 @@ fn text_of<'a>(table: &'a Table, key: &str) -> Option<&'a str> {
         .filter(|s| !s.trim().is_empty())
 }
 
-/// La section de l'ADR cité doit écrire `what` entre accents graves: sans cela, un ADR sans rapport
-/// (ou vidé après coup) ferait tenir une décision qu'il ne porte pas. Un ADR absent ou titré deux
-/// fois a déjà sa faute: pas de seconde ici.
+/// The section of the cited ADR must write `what` between backticks: without that, an unrelated
+/// ADR (or one emptied afterwards) would make a decision hold that it does not carry. A missing
+/// ADR or one titled twice already has its fault: no second one here.
 fn names_what(journal: &adr::Journal, adr_id: &str, what: &str, fault: &mut impl FnMut(String)) {
     if let Some(section) = journal.section(adr_id)
         && !adr::names(section, what)
@@ -392,8 +391,8 @@ fn attest(table: &Table, head: Option<Head>, fault: &mut impl FnMut(String)) -> 
     })
 }
 
-/// Un identifiant levé deux fois, ou une famille attestée deux fois par la même empreinte: la
-/// seconde entrée ne dirait rien de plus, et un fichier à deux voix cache une erreur.
+/// An id waived twice, or a family attested twice with the same fingerprint: the second entry
+/// would say nothing more, and a file with two voices hides an error.
 fn duplicates(decisions: &Decisions, faults: &mut Vec<String>) {
     let mut first: BTreeMap<&str, &str> = BTreeMap::new();
     for w in &decisions.waives {
@@ -424,7 +423,7 @@ fn duplicates(decisions: &Decisions, faults: &mut Vec<String>) {
 mod tests {
     use super::*;
 
-    /// Un journal où chaque ADR est titré et cite ce qu'on lui donne entre accents graves.
+    /// A journal where each ADR is titled and cites what it is given between backticks.
     fn journal_of(entries: &[(&str, &[&str])]) -> adr::Journal {
         let mut text = String::from("# Decisions\n");
         for (id, names) in entries {
@@ -436,7 +435,7 @@ mod tests {
         adr::Journal::parse(&text)
     }
 
-    /// Le journal que `GOOD` suppose: chaque ADR nomme ce que son entrée décide.
+    /// The journal that `GOOD` assumes: each ADR names what its entry decides.
     fn titled(ids: &[&str]) -> adr::Journal {
         let all: [&str; 4] = ["export:a#f", "command", "export:b#g", "flag"];
         let entries: Vec<(&str, &[&str])> = ids.iter().map(|id| (*id, &all[..])).collect();
@@ -657,20 +656,20 @@ fingerprint = \"9f3a0c1d2b4e5f60\"
                 "[[waive]]\nadr = \"ADR-012\"\ndate = \"2026-11-26\"\nreason = \"r\"\nitems = [\"{first}\", \"export:b#g\"]\n"
             )
         };
-        // Une section qui cite seulement le second identifiant ne décide pas le premier.
+        // A section that cites only the second id does not decide the first.
         let second_only = journal_of(&[("ADR-012", &["export:b#g"])]);
         let message = format!("{}", parse(&waive("export:a#f"), &second_only).unwrap_err());
         assert!(
             message.contains("[[waive]] #1: ADR-012 does not mention `export:a#f`: "),
             "{message}"
         );
-        // Un nom plus long qui contient le premier ne le nomme pas non plus.
+        // A longer name that contains the first does not name it either.
         let longer = journal_of(&[("ADR-012", &["export:a#fg"])]);
         assert!(parse(&waive("export:a#f"), &longer).is_err());
-        // Le premier identifiant cité suffit.
+        // The first id cited is enough.
         let first = journal_of(&[("ADR-012", &["export:a#f"])]);
         assert!(parse(&waive("export:a#f"), &first).is_ok());
-        // Une attestation doit nommer sa famille.
+        // An attestation must name its family.
         let attest = "[[attest]]\nadr = \"ADR-013\"\ndate = \"2026-11-26\"\nfamily = \"flag\"\nreason = \"r\"\nstate = \"enumerated\"\nobligations = 1\nunlisted = 0\nfingerprint = \"9f3a0c1d2b4e5f60\"\n";
         let wrong = journal_of(&[("ADR-013", &["command"])]);
         let message = format!("{}", parse(attest, &wrong).unwrap_err());

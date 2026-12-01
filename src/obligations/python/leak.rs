@@ -1,9 +1,9 @@
-//! Les objets suivis qui sortent du fichier: la règle est inversée. Un parseur argparse, une
-//! commande ou un groupe click, une application Typer ne sont lus que par des formes reconnues
-//! (méthode, alias, `parents=`, `add_command`, `add_typer`, appel, fonction du fichier qui ne le
-//! transmet pas plus loin). Toute autre référence est une fuite: passé à une fonction inconnue,
-//! rangé dans un attribut ou une collection, utilisé comme valeur par défaut... Ce que le code
-//! d'ailleurs y ajoute ne se voit pas: un site le dit, dans les familles concernées.
+//! Tracked objects that leave the file: the rule is inverted. An argparse parser, a click command
+//! or group, a Typer app are read only through recognised forms (method, alias, `parents=`,
+//! `add_command`, `add_typer`, call, a function of the file that does not pass it on). Any other
+//! reference is a leak: passed to an unknown function, stored in an attribute or a collection,
+//! used as a default value... What code elsewhere adds to it cannot be seen: a site says so, in
+//! the families concerned.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -15,7 +15,7 @@ use super::{Ctx, Value, Var, clip};
 use crate::lang::syntax::{line, named_children, text};
 use crate::obligations::Family;
 
-/// Les fonctions intégrées qui regardent un objet sans le garder.
+/// The built-in functions that look at an object without keeping it.
 const HARMLESS: &[&str] = &[
     "print",
     "isinstance",
@@ -31,32 +31,32 @@ const HARMLESS: &[&str] = &[
     "callable",
 ];
 
-/// Combien de niveaux de parenthèses ou d'expressions conditionnelles on traverse.
+/// How many levels of parentheses or conditional expressions are crossed.
 const CLIMB: usize = 8;
-/// Combien de nœuds on lit dans le corps d'une fonction qui reçoit un objet suivi.
+/// How many nodes are read in the body of a function that receives a tracked object.
 const BODY: usize = 5000;
-/// Combien de fonctions du fichier on suit quand elles se passent l'objet.
+/// How many functions of the file are followed when they pass the object on to each other.
 const HOPS: usize = 4;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Les fuites déjà signalées: (objet, ligne).
+    /// The leaks already reported: (object, line).
     reported: HashSet<(String, u32)>,
-    /// Pour (fonction, paramètre): le paramètre sort-il du fichier?
+    /// For (function, parameter): does the parameter leave the file?
     escapes: RefCell<HashMap<(usize, String), bool>>,
 }
 
-/// Ce que devient une référence à un objet suivi.
+/// What becomes of a reference to a tracked object.
 enum Use<'t> {
     Consumed,
-    /// L'objet sort du fichier; la chaîne dit comment.
+    /// The object leaves the file; the string says how.
     Leak(String),
-    /// L'objet est passé à une fonction du fichier, sous ce nom de paramètre.
+    /// The object is passed to a function of the file, under this parameter name.
     Local(Node<'t>, String),
 }
 
 impl<'t> Ctx<'t> {
-    /// Une référence à une variable qui porte un objet suivi.
+    /// A reference to a variable that holds a tracked object.
     pub(super) fn tracked_reference(&mut self, node: Node<'t>) {
         let var = match node.kind() {
             "identifier" | "attribute" => self.var(node),
@@ -68,7 +68,7 @@ impl<'t> Ctx<'t> {
         if matches!(var, Var::Web(_)) {
             return;
         }
-        // Remonter l'arbre coûte la profondeur du nœud: seulement pour un nom suivi.
+        // Climbing the tree costs the depth of the node: only for a tracked name.
         if node.kind() == "identifier" && (!is_reference(node) || self.is_parameter(node)) {
             return;
         }
@@ -76,7 +76,7 @@ impl<'t> Ctx<'t> {
         self.leak_check(node, &var, &name);
     }
 
-    /// `register(build_parser())`: l'objet rendu par une fabrique du fichier.
+    /// `register(build_parser())`: the object returned by a factory of the file.
     pub(super) fn factory_call(&mut self, call: Node<'t>) {
         let Some(function) = call
             .child_by_field_name("function")
@@ -130,7 +130,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Ce que le code autour de `node` fait de l'objet.
+    /// What the code around `node` does with the object.
     fn use_of(&self, node: Node<'t>) -> Use<'t> {
         let mut current = node;
         for _ in 0..CLIMB {
@@ -146,7 +146,7 @@ impl<'t> Ctx<'t> {
                 "parenthesized_expression" | "conditional_expression" | "await" => {
                     current = parent;
                 }
-                // Une méthode, un attribut, un appel de l'objet lui-même: des formes lues ailleurs.
+                // A method, an attribute, a call of the object itself: forms read elsewhere.
                 "attribute"
                 | "call"
                 | "expression_statement"
@@ -191,8 +191,8 @@ impl<'t> Ctx<'t> {
         Use::Leak("used in an expression that is not followed".to_string())
     }
 
-    /// `x = objet` garde l'objet dans le fichier (`x` ou `self.x` sont suivis); tout autre
-    /// attribut ou une décomposition le range où d'autres le lisent.
+    /// `x = object` keeps the object in the file (`x` or `self.x` are tracked); any other
+    /// attribute or an unpacking stores it where others read it.
     fn stored(&self, assignment: Node<'t>) -> Use<'t> {
         let Some(left) = assignment.child_by_field_name("left") else {
             return Use::Consumed;
@@ -207,7 +207,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `parents=[objet]`: lu par le détecteur argparse.
+    /// `parents=[object]`: read by the argparse detector.
     fn is_parents_list(&self, list: Node<'t>) -> bool {
         list.parent().is_some_and(|k| {
             k.kind() == "keyword_argument"
@@ -216,7 +216,7 @@ impl<'t> Ctx<'t> {
         })
     }
 
-    /// L'objet est un argument (`argument` est son nœud dans la liste) de l'appel qui possède
+    /// The object is an argument (`argument` is its node in the list) of the call that owns
     /// `list`.
     fn argument_use(&self, list: Node<'t>, argument: Node<'t>, keyword: Option<String>) -> Use<'t> {
         let Some(call) = list.parent().filter(|c| c.kind() == "call") else {
@@ -256,15 +256,16 @@ impl<'t> Ctx<'t> {
         Use::Leak(format!("passed to {}", clip(callee)))
     }
 
-    /// Le paramètre `parameter` de `function` sort-il du fichier (passé à une fonction inconnue,
-    /// rangé...)? Les fonctions du fichier qui se le passent sont suivies sur `HOPS` niveaux; au-delà,
-    /// ou dans un corps trop grand, on répond oui: le côté sûr.
+    /// Does the parameter `parameter` of `function` leave the file (passed to an unknown
+    /// function, stored...)? The functions of the file that pass it to each other are followed
+    /// over `HOPS` levels; beyond that, or in a body that is too large, the answer is yes: the
+    /// safe side.
     fn parameter_escapes(&self, function: Node<'t>, parameter: &str, hops: usize) -> bool {
         let cache_key = (function.id(), parameter.to_string());
         if let Some(known) = self.leaks.escapes.borrow().get(&cache_key) {
             return *known;
         }
-        // Une fonction qui se rappelle elle-même: on répond non pendant qu'on la lit.
+        // A function that calls itself: the answer is no while it is being read.
         self.leaks
             .escapes
             .borrow_mut()

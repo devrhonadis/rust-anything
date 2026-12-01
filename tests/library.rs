@@ -311,7 +311,8 @@ fn a_c_library_lifts_to_one_pure_rust_crate() {
     assert_eq!(replay.passed, replay.total, "{:?}", replay.failures);
     assert_eq!(replay.fallback.unwrap().cases, 0);
 
-    // Le port rejoue, mais ce que l'original offre reste à décider : refus pour cela seul.
+    // The port replays, but what the original offers is still to be decided: refusal for that
+    // reason alone.
     let undecided = lift::lift(&LiftOptions { repo: &repo }).unwrap();
     assert!(!undecided.lifted);
     assert!(

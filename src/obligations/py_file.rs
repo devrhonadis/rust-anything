@@ -1,6 +1,6 @@
-//! Lecture d'un fichier Python pour le registre: ce qu'il exporte (fonctions, classes, valeurs,
-//! noms de `__all__`, ré-exports d'un `__init__.py`) et chaque arrêt explicite (`raise`,
-//! `sys.exit(...)`, `parser.error(...)`) avec la fonction qui le contient.
+//! Reading of a Python file for the registry: what it exports (functions, classes, values,
+//! names in `__all__`, re-exports of an `__init__.py`) and every explicit stop (`raise`,
+//! `sys.exit(...)`, `parser.error(...)`) with the function that contains it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,18 +10,18 @@ use super::facts::{FileFacts, MAX_DEPTH, Named, Raise, collapse, dedupe_last};
 use crate::lang::python::{dunder_all, mentions_all_checked};
 use crate::lang::syntax::{self, line, named_children, text};
 
-/// Ce que lie un nom du niveau du fichier.
+/// What a name at file level binds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
     Value,
-    /// Importé. `own`: relatif ou venu du paquet lui-même; `submodule`: `from . import x`.
+    /// Imported. `own`: relative or from the package itself; `submodule`: `from . import x`.
     Import {
         own: bool,
         submodule: bool,
     },
 }
 
-/// Les nœuds qui contiennent des instructions du niveau du fichier sans ouvrir de portée.
+/// The nodes that contain file-level statements without opening a scope.
 const BLOCKS: [&str; 12] = [
     "if_statement",
     "elif_clause",
@@ -37,7 +37,7 @@ const BLOCKS: [&str; 12] = [
     "block",
 ];
 
-/// `own`: les noms de paquets du dépôt (un dossier qui contient un `__init__.py`).
+/// `own`: the package names of the repository (a folder that contains an `__init__.py`).
 pub(super) fn read(path: &str, source: &str, own: &HashSet<String>) -> FileFacts {
     let mut facts = FileFacts::default();
     let Some(tree) = syntax::parse(&tree_sitter_python::LANGUAGE.into(), source) else {
@@ -89,8 +89,8 @@ fn is_init(path: &str) -> bool {
     path.rsplit('/').next() == Some("__init__.py")
 }
 
-/// Les noms que reçoit une cible d'affectation écrite en toutes lettres. `false` quand la cible
-/// est plus profonde que la borne: les noms du dessous ne sont pas lus.
+/// The names an assignment target written out in full receives. `false` when the target is
+/// deeper than the bound: the names below it are not read.
 fn targets(node: Node, source: &str, out: &mut Vec<String>, depth: usize) -> bool {
     if depth >= MAX_DEPTH {
         return false;
@@ -100,7 +100,7 @@ fn targets(node: Node, source: &str, out: &mut Vec<String>, depth: usize) -> boo
             out.push(text(node, source).to_string());
             true
         }
-        // `a, *rest = ...`: `rest` est lié aussi.
+        // `a, *rest = ...`: `rest` is bound too.
         "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern" => {
             let mut complete = true;
             for child in named_children(node) {
@@ -108,16 +108,16 @@ fn targets(node: Node, source: &str, out: &mut Vec<String>, depth: usize) -> boo
             }
             complete
         }
-        // `x.y = ...` et `x[k] = ...` changent un objet, ne lient aucun nom du module.
+        // `x.y = ...` and `x[k] = ...` change an object, they bind no name of the module.
         _ => true,
     }
 }
 
-/// La raison d'une cible d'affectation trop profonde pour être lue.
+/// The reason for an assignment target too deep to read.
 const DEEP_TARGET: &str = "an assignment target nested too deeply to read";
 
-/// Ce qu'un `from m import ...` lie: le module, les noms sous lesquels ils arrivent, et s'il y a
-/// une étoile.
+/// What a `from m import ...` binds: the module, the names under which they arrive, and whether
+/// there is a star.
 fn from_import(stmt: Node, source: &str) -> (String, Vec<String>, bool) {
     let module = stmt
         .child_by_field_name("module_name")
@@ -141,8 +141,8 @@ fn from_import(stmt: Node, source: &str) -> (String, Vec<String>, bool) {
     (module, names, star)
 }
 
-/// `if __name__ == "__main__":` (dans les deux ordres): ce que ce bloc lie est le programme, pas
-/// une API.
+/// `if __name__ == "__main__":` (in both orders): what this block binds is the program, not an
+/// API.
 fn is_main_guard(node: Node, source: &str) -> bool {
     node.kind() == "if_statement"
         && node.child_by_field_name("condition").is_some_and(|c| {
@@ -159,16 +159,16 @@ fn definition_of(node: Node) -> Node {
     }
 }
 
-/// Ce que la lecture du niveau du fichier rassemble.
+/// What the reading of the file level gathers.
 struct Module<'a> {
     source: &'a str,
     own: &'a HashSet<String>,
     all: Option<Vec<String>>,
     covered: &'a [String],
     bound: HashMap<String, (u32, Bound)>,
-    /// Les noms importés dans deux branches d'un `try` (`except ImportError`), dont une relative.
+    /// The names imported in two branches of a `try` (`except ImportError`), one of them relative.
     fallback: HashSet<String>,
-    /// (ligne, module, étoile) de chaque `from m import ...`.
+    /// (line, module, star) of each `from m import ...`.
     from_imports: Vec<(u32, String, bool)>,
     conditional: Vec<Named>,
     unresolved: Vec<(u32, String)>,
@@ -211,7 +211,7 @@ impl Module<'_> {
         self.from_imports.push((at, module, star));
     }
 
-    /// `import a.b` lie `a`, `import a.b as c` lie `c`.
+    /// `import a.b` binds `a`, `import a.b as c` binds `c`.
     fn record_plain_import(&mut self, statement: Node) {
         let at = line(statement);
         for child in named_children(statement) {
@@ -222,8 +222,8 @@ impl Module<'_> {
                     .map(|a| text(a, self.source).to_string()),
                 _ => whole.split('.').next().map(str::to_string),
             };
-            // La grammaire donne toujours un alias à `aliased_import`; sans lui, l'arbre a une
-            // erreur et `parse_errors` fait déjà un site.
+            // The grammar always gives `aliased_import` an alias; without one, the tree has an
+            // error and `parse_errors` already makes a site.
             if let Some(name) = name {
                 let top = whole.split('.').next().unwrap_or("");
                 let own = self.own.contains(top);
@@ -241,7 +241,7 @@ impl Module<'_> {
         }
     }
 
-    /// Ce qui fabrique des noms de module sans qu'on puisse les lister.
+    /// What makes module names without a way to list them.
     fn dynamic(&mut self, statement: Node) {
         let source = self.source;
         let namespace = |n: Node| {
@@ -304,11 +304,12 @@ impl Module<'_> {
         }
     }
 
-    /// Les noms que les `from` d'une branche importent, avec l'indication qu'un import est propre.
+    /// The names the `from` statements of a branch import, with a mark telling whether an import
+    /// is the package's own.
     fn branch_imports(&self, node: Node, depth: usize, out: &mut Vec<(String, bool)>) {
-        // Jamais atteint: la descente ne passe que d'un `except` à son `block`, et un `block`
-        // ne contient pas de `block` directement; la profondeur reste sous 3. La borne garde la
-        // pile si la grammaire changeait, et ce qu'elle couperait n'ajoute que des noms de repli.
+        // Never reached: the descent only goes from an `except` to its `block`, and a `block`
+        // does not directly contain a `block`; the depth stays under 3. The bound protects the
+        // stack should the grammar change, and what it would cut only adds fallback names.
         if depth >= MAX_DEPTH {
             return;
         }
@@ -364,8 +365,8 @@ impl Module<'_> {
         self.fallback.extend(found);
     }
 
-    /// Les définitions, affectations et imports sous un `if`, un `try`...: ils existent sous une
-    /// condition, et se nomment quand même.
+    /// The definitions, assignments and imports under an `if`, a `try`...: they exist under a
+    /// condition, and are named all the same.
     fn block(&mut self, node: Node, depth: usize) {
         if depth >= MAX_DEPTH {
             self.too_deep(line(node));
@@ -378,7 +379,7 @@ impl Module<'_> {
             let definition = definition_of(child);
             match definition.kind() {
                 "function_definition" | "class_definition" => {
-                    // Sans nom, l'arbre a une erreur: `parse_errors` en fait déjà un site.
+                    // Without a name, the tree has an error: `parse_errors` already makes a site.
                     let Some(name) = definition
                         .child_by_field_name("name")
                         .map(|n| text(n, self.source).to_string())
@@ -404,7 +405,7 @@ impl Module<'_> {
                 kind if BLOCKS.contains(&kind) && !is_main_guard(definition, self.source) => {
                     self.block(definition, depth + 1);
                 }
-                // Les autres instructions ne lient aucun nom du module.
+                // The other statements bind no name of the module.
                 _ => {}
             }
         }
@@ -465,7 +466,7 @@ fn module_level(
                 }
             }
             Some(false) => {}
-            // Trop profond pour savoir: la raison est l'imbrication, pas un `__all__` construit.
+            // Too deep to know: the reason is the nesting, not a built `__all__`.
             None => m.too_deep(at),
         }
         match statement.kind() {
@@ -476,8 +477,8 @@ fn module_level(
             "import_from_statement" => m.record_import(statement),
             "import_statement" => m.record_plain_import(statement),
             kind if BLOCKS.contains(&kind) => m.block(statement, 0),
-            // Les autres instructions (`del`, `assert`, `global`, `pass`, une expression) ne lient
-            // aucun nom du module; les définitions sont lues par `exports` plus haut.
+            // The other statements (`del`, `assert`, `global`, `pass`, an expression) bind no name
+            // of the module; the definitions are read by `exports` above.
             _ => {}
         }
     }
@@ -491,8 +492,8 @@ fn module_level(
         ));
     }
 
-    // Les étoiles: les noms viennent d'ailleurs. Lus dans le fichier visé s'il est inventorié,
-    // sinon on ne sait pas les nommer.
+    // The stars: the names come from elsewhere. They are read in the target file if it is in the
+    // inventory, otherwise they cannot be named.
     if m.all.is_none() {
         for (at, module, star) in &m.from_imports {
             if !*star {
@@ -531,8 +532,8 @@ fn module_level(
                 }
                 match kind {
                     Bound::Value => listed.push(Named::new(name.clone(), *at, Some("value"))),
-                    // Seul un `__init__.py` ré-exporte par ses imports, et seulement ceux du
-                    // paquet lui-même; l'import de repli d'un `try` vaut partout.
+                    // Only an `__init__.py` re-exports through its imports, and only those of the
+                    // package itself; the fallback import of a `try` counts everywhere.
                     Bound::Import { own, submodule } => {
                         if (init && *own && !*submodule) || m.fallback.contains(name) {
                             listed.push(Named::new(name.clone(), *at, Some("re-export")));
@@ -556,20 +557,20 @@ fn text_of_name<'s>(definition: Node, source: &'s str) -> Option<&'s str> {
         .map(|n| text(n, source))
 }
 
-/// Les attributs de classe et les classes imbriquées publics des classes exportées: ils se nomment
-/// `Classe.nom` comme les méthodes.
+/// The public class attributes and nested classes of the exported classes: they are named
+/// `Class.name` like the methods.
 fn class_attributes(root: Node, source: &str, exported: &[String], facts: &mut FileFacts) {
     for item in named_children(root) {
         let definition = definition_of(item);
         if definition.kind() != "class_definition" {
             continue;
         }
-        // La grammaire exige un nom et un corps: sans eux, l'arbre a une erreur et `parse_errors`
-        // fait déjà un site sur toutes les familles.
+        // The grammar requires a name and a body: without them, the tree has an error and
+        // `parse_errors` already makes a site on every family.
         let Some(name) = text_of_name(definition, source).map(str::to_string) else {
             continue;
         };
-        // Une classe privée (que `exports` ne liste pas) n'offre pas ses attributs.
+        // A private class (which `exports` does not list) does not offer its attributes.
         if !exported.contains(&name) {
             continue;
         }
@@ -577,7 +578,7 @@ fn class_attributes(root: Node, source: &str, exported: &[String], facts: &mut F
             continue;
         };
         for statement in named_children(body) {
-            // `@dataclass class Inner:` est une classe imbriquée comme une autre.
+            // `@dataclass class Inner:` is a nested class like any other.
             let inner_class = definition_of(statement);
             match inner_class.kind() {
                 "class_definition" => {
@@ -611,15 +612,15 @@ fn class_attributes(root: Node, source: &str, exported: &[String], facts: &mut F
                         }
                     }
                 }
-                // Les méthodes viennent de `exports`; le reste (`pass`, chaîne de documentation,
-                // `if` dans le corps) ne lie aucun attribut nommé ici.
+                // The methods come from `exports`; the rest (`pass`, docstring, `if` in the body)
+                // binds no attribute named here.
                 _ => {}
             }
         }
     }
 }
 
-/// Les fonctions qui chargent un module par son nom à l'exécution.
+/// The functions that load a module by its name at run time.
 const IMPORTERS: [&str; 4] = [
     "__import__",
     "importlib.import_module",
@@ -627,9 +628,9 @@ const IMPORTERS: [&str; 4] = [
     "importlib.__import__",
 ];
 
-/// Un module chargé par `importlib.import_module(...)` ou `__import__(...)`: le scanneur d'imports
-/// ne le liste pas, donc la fermeture ne le suit pas, nom littéral ou non. Le module chargé peut
-/// déclarer n'importe quelle famille.
+/// A module loaded by `importlib.import_module(...)` or `__import__(...)`: the import scanner
+/// does not list it, so the closure does not follow it, literal name or not. The loaded module
+/// can declare any family.
 fn dynamic_imports(root: Node, source: &str, facts: &mut FileFacts) {
     let mut found: Vec<(u32, String)> = Vec::new();
     syntax::walk(root, |n| {
@@ -660,8 +661,7 @@ fn dynamic_imports(root: Node, source: &str, facts: &mut FileFacts) {
     facts.unreadable.extend(found);
 }
 
-/// Les noms (`parser`, `self.parser`, `sub`) qui reçoivent un parseur argparse construit dans le
-/// fichier.
+/// The names (`parser`, `self.parser`, `sub`) that receive an argparse parser built in the file.
 fn argparse_parsers(root: Node, source: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     syntax::walk(root, |n| {
@@ -687,8 +687,8 @@ fn argparse_parsers(root: Node, source: &str) -> HashSet<String> {
     out
 }
 
-/// Un appel qui arrête le programme sur une erreur: `sys.exit(x)`, `exit(x)`, `quit(x)`,
-/// `os._exit(x)` (sauf `0`, `None` ou rien) et `parser.error(...)` d'un parseur argparse.
+/// A call that stops the program on an error: `sys.exit(x)`, `exit(x)`, `quit(x)`,
+/// `os._exit(x)` (except `0`, `None` or nothing) and `parser.error(...)` of an argparse parser.
 fn is_failure(call: Node, source: &str, parsers: &HashSet<String>) -> bool {
     let Some(function) = call.child_by_field_name("function") else {
         return false;
@@ -716,18 +716,18 @@ fn is_failure(call: Node, source: &str, parsers: &HashSet<String>) -> bool {
             .is_some_and(|o| parsers.contains(text(o, source)))
 }
 
-/// Un `raise` ou un appel d'arrêt avec la fonction nommée qui le contient.
+/// A `raise` or a stop call with the named function that contains it.
 fn failures(root: Node, source: &str, facts: &mut FileFacts) {
     struct Scan<'a> {
         source: &'a str,
         parsers: HashSet<String>,
-        /// La pile des portées: (est une classe, nom).
+        /// The scope stack: (is a class, name).
         scopes: Vec<(bool, String)>,
         out: Vec<Raise>,
         deep: Option<u32>,
     }
 
-    /// La fonction la plus proche, préfixée de sa classe quand c'est une méthode.
+    /// The nearest function, prefixed with its class when it is a method.
     fn owner(scopes: &[(bool, String)]) -> String {
         let Some(i) = scopes.iter().rposition(|(class, _)| !class) else {
             return "(module)".to_string();

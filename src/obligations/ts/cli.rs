@@ -1,5 +1,5 @@
-//! Commandes et drapeaux: commander, yargs, `util.parseArgs`; arguments lus à la main et
-//! analyseurs sans détecteur.
+//! Commands and flags: commander, yargs, `util.parseArgs`; arguments read by hand and parsers
+//! without a detector.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,17 +25,17 @@ const NOT_LITERAL_NAME: &str = "option name is not a string literal";
 const NOT_LITERAL_POSITIONAL: &str = "positional argument is not a string literal";
 const NOT_LITERAL_COMMAND: &str = "command name is not a string literal";
 
-/// À quelle commande appartient ce qu'une chaîne d'appels déclare.
+/// Which command what a call chain declares belongs to.
 #[derive(Clone)]
 pub(super) enum Scope {
-    /// Le programme lui-même.
+    /// The program itself.
     Global,
     Command(String),
-    /// Une commande dont le nom n'est pas un littéral.
+    /// A command whose name is not a literal.
     Unknown,
 }
 
-/// La raison pour laquelle lire cette propriété d'un objet global est une lecture brute.
+/// The reason why reading this property of a global object is a raw read.
 fn argv_reason(object: &str, property: &str) -> Option<&'static str> {
     match (object, property) {
         ("process", "argv") => Some("process.argv is read directly"),
@@ -45,7 +45,7 @@ fn argv_reason(object: &str, property: &str) -> Option<&'static str> {
     }
 }
 
-/// Le premier mot d'une spécification (`serve <dir>` → `serve`) et le reste.
+/// The first word of a spec (`serve <dir>` → `serve`) and the rest.
 fn split_spec(spec: &str) -> Option<(String, Option<String>)> {
     let mut words = spec.split_whitespace();
     let name = words.next()?.to_string();
@@ -53,12 +53,12 @@ fn split_spec(spec: &str) -> Option<(String, Option<String>)> {
     Some((name, (!rest.is_empty()).then_some(rest)))
 }
 
-/// `$0` ou `*` en premier mot: la commande par défaut de yargs.
+/// `$0` or `*` as the first word: yargs's default command.
 fn is_default_spec(spec: &str) -> bool {
     split_spec(spec).is_some_and(|(name, _)| name == "$0" || name == "*")
 }
 
-/// Les arguments positionnels d'une signature (`<file> [dir] <items...>`), chevrons compris.
+/// The positional arguments of a signature (`<file> [dir] <items...>`), brackets included.
 fn positional_tokens(signature: &str) -> Vec<String> {
     signature
         .split_whitespace()
@@ -67,7 +67,7 @@ fn positional_tokens(signature: &str) -> Vec<String> {
         .collect()
 }
 
-/// Le nom d'un positionnel sans ses chevrons ni ses points de suite: `<items...>` → `items`.
+/// The name of a positional without its brackets or trailing dots: `<items...>` → `items`.
 fn bare_name(token: &str) -> &str {
     token
         .trim_matches(['<', '>', '[', ']'])
@@ -79,7 +79,7 @@ fn join_detail(parts: Vec<String>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// Un drapeau commander: `-p, --port <n>` → (`--port`, `-p <n>`); `-v` seul reste `-v`.
+/// A commander flag: `-p, --port <n>` → (`--port`, `-p <n>`); `-v` alone stays `-v`.
 fn parse_flag_spec(spec: &str) -> Option<(String, Option<String>)> {
     let cut = spec.find(['<', '[']).unwrap_or(spec.len());
     let (flags, value) = spec.split_at(cut);
@@ -113,12 +113,12 @@ fn dashed(name: &str) -> String {
     }
 }
 
-/// Les méthodes de yargs qui font d'une clé une option (documentation de l'API de yargs 17:
-/// `.alias`, `.array`, `.boolean`, `.choices`, `.coerce`, `.config`, `.conflicts`, `.count`,
-/// `.default`, `.demandOption`, `.describe`, `.deprecateOption`, `.group`, `.hide`,
-/// `.global`, `.implies`, `.nargs`, `.normalize`, `.number`, `.requiresArg`,
-/// `.skipValidation`, `.string`; et `.defaults`, `.demand`, `.require`, `.required`). `.env` est à part: un préfixe,
-/// pas une clé.
+/// The yargs methods that make a key an option (yargs 17 API documentation: `.alias`,
+/// `.array`, `.boolean`, `.choices`, `.coerce`, `.config`, `.conflicts`, `.count`, `.default`,
+/// `.demandOption`, `.describe`, `.deprecateOption`, `.group`, `.hide`, `.global`, `.implies`,
+/// `.nargs`, `.normalize`, `.number`, `.requiresArg`, `.skipValidation`, `.string`; and
+/// `.defaults`, `.demand`, `.require`, `.required`). `.env` is not in this list: it is a
+/// prefix, not a key.
 const KEY_METHODS: &[&str] = &[
     "alias",
     "array",
@@ -148,13 +148,13 @@ const KEY_METHODS: &[&str] = &[
     "string",
 ];
 
-/// Les noms d'un drapeau: le sien et les alias de son détail.
+/// The names of a flag: its own and the aliases in its detail.
 fn flag_names(found: &Found) -> impl Iterator<Item = &str> {
     let detail = found.detail.as_deref().unwrap_or_default();
     std::iter::once(found.name.as_str()).chain(detail.split(' ').filter(|t| t.starts_with('-')))
 }
 
-/// Le détail d'un drapeau: ses alias, puis son type.
+/// The detail of a flag: its aliases, then its type.
 fn join_flag_detail(aliases: &[String], kind: Option<&str>) -> Option<String> {
     let parts: Vec<&str> = aliases
         .iter()
@@ -165,23 +165,23 @@ fn join_flag_detail(aliases: &[String], kind: Option<&str>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
-/// Ce que le fichier fait de ses `new Command(...)`: les sous-commandes passées à
-/// `.addCommand(...)`, et les commandes qui sont un programme racine (analysé ici, ou parent de
-/// sous-commandes déclarées ici). Une `new Command("x")` qui n'est ni l'une ni l'autre est
-/// déclarée ici et attachée ailleurs (ou nulle part).
+/// What the file does with its `new Command(...)`: the subcommands passed to
+/// `.addCommand(...)`, and the commands that are a root program (parsed here, or parent of
+/// subcommands declared here). A `new Command("x")` that is neither is declared here and
+/// attached elsewhere (or nowhere).
 #[derive(Default)]
 pub(super) struct Added {
     idents: HashSet<String>,
     spans: Vec<Span>,
-    /// Les variables au pied d'une chaîne `.parse()`, `.command(...)` ou `.addCommand(...)`.
+    /// The variables at the foot of a `.parse()`, `.command(...)` or `.addCommand(...)` chain.
     root_names: HashSet<String>,
-    /// Les débuts des `new Command(...)` au pied d'une telle chaîne.
+    /// The starts of the `new Command(...)` at the foot of such a chain.
     root_spans: HashSet<u32>,
-    /// La variable que chaque `new Command(...)` initialise (début de l'expression → nom).
+    /// The variable each `new Command(...)` initialises (start of the expression → name).
     declared: HashMap<u32, String>,
 }
 
-/// Les méthodes qui font d'une commande un programme racine ou un parent.
+/// The methods that make a command a root program or a parent.
 const ROOT_METHODS: &[&str] = &["parse", "parseAsync", "command", "addCommand"];
 
 impl Added {
@@ -197,7 +197,7 @@ impl Added {
             .any(|s| s.start <= span.start && span.end <= s.end)
     }
 
-    /// Une `new Command(...)` (son étendue) qui n'est ni ajoutée ni racine dans ce fichier.
+    /// A `new Command(...)` (its span) that is neither added nor a root in this file.
     fn is_detached(&self, span: Span) -> bool {
         if self.contains_span(span) || self.root_spans.contains(&span.start) {
             return false;
@@ -209,7 +209,7 @@ impl Added {
     }
 }
 
-/// Le pied d'une chaîne d'appels de méthodes: `program` dans `program.command("x").option(...)`.
+/// The foot of a chain of method calls: `program` in `program.command("x").option(...)`.
 fn chain_foot<'e, 'a>(expr: &'e Expression<'a>) -> &'e Expression<'a> {
     let mut current = expr;
     for _ in 0..MAX_DEPTH {
@@ -267,8 +267,8 @@ const RECEIVED: &str = "the parser object comes from a parameter or another modu
 const UNDECLARED: &str =
     "the parser accepts arguments it does not declare, so they are read by hand";
 
-/// Les méthodes de commander et de yargs qui rendent l'objet analyseur (lui-même, ou la
-/// sous-commande pour `.command`): une chaîne qui finit par l'une d'elles est encore l'analyseur.
+/// The commander and yargs methods that return the parser object (itself, or the subcommand
+/// for `.command`): a chain that ends with one of them is still the parser.
 const BUILDERS: &[&str] = &[
     // commander
     "command",
@@ -357,7 +357,7 @@ const BUILDERS: &[&str] = &[
     "demand",
 ];
 
-/// Les méthodes qui déclarent quelque chose sur un analyseur.
+/// The methods that declare something on a parser.
 const DECLARING: &[&str] = &[
     "command",
     "addCommand",
@@ -378,20 +378,20 @@ const DECLARING: &[&str] = &[
     "commandDir",
 ];
 
-/// D'où vient l'objet au pied d'une chaîne d'appels d'analyseur.
+/// Where the object at the foot of a parser call chain comes from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
-    /// Un analyseur créé ici (`new Command()`, `yargs()`, une variable qui en porte un, le
-    /// paramètre d'un constructeur d'options yargs lu ici).
+    /// A parser created here (`new Command()`, `yargs()`, a variable that holds one, the
+    /// parameter of a yargs options builder read here).
     Known,
-    /// Un paramètre, un import d'un module du projet, `this`, une variable d'origine inconnue:
-    /// l'analyseur vient d'ailleurs.
+    /// A parameter, an import from a module of the project, `this`, a variable of unknown
+    /// origin: the parser comes from elsewhere.
     Received,
-    /// Autre chose (nom global non lié, objet d'une autre bibliothèque).
+    /// Something else (an unbound global name, an object of another library).
     Other,
 }
 
-/// Le pied d'une chaîne d'appels et d'accès: `this` dans `this.program.command("x")`.
+/// The foot of a chain of calls and accesses: `this` in `this.program.command("x")`.
 pub(super) fn root_expr<'e, 'a>(expr: &'e Expression<'a>) -> &'e Expression<'a> {
     let mut current = expr.get_inner_expression();
     for _ in 0..MAX_DEPTH {
@@ -407,9 +407,9 @@ pub(super) fn root_expr<'e, 'a>(expr: &'e Expression<'a>) -> &'e Expression<'a> 
     current
 }
 
-/// Un appel qui, sans import d'analyseur, a sans ambiguïté la forme d'une déclaration de
-/// commander: `.command("x")` (pas `.command("x", rappel)`, celle d'un bot), `.option("-x")`,
-/// `.argument("<x>")`, `.addCommand(...)`.
+/// A call that, without a parser import, unambiguously has the form of a commander
+/// declaration: `.command("x")` (not `.command("x", callback)`, which is a bot's),
+/// `.option("-x")`, `.argument("<x>")`, `.addCommand(...)`.
 fn strong_call(call: &CallExpression<'_>) -> bool {
     let first = call.arguments.first().and_then(arg_text);
     match method(call).as_deref() {
@@ -428,7 +428,8 @@ fn strong_call(call: &CallExpression<'_>) -> bool {
     }
 }
 
-/// Un appel de la chaîne (lui ou un de ceux dont il part) a-t-il la forme d'une déclaration?
+/// Does a call of the chain (itself or one of those it starts from) have the form of a
+/// declaration?
 fn strong_chain(call: &CallExpression<'_>) -> bool {
     let mut current = Some(call);
     for _ in 0..MAX_DEPTH {
@@ -441,8 +442,8 @@ fn strong_chain(call: &CallExpression<'_>) -> bool {
     false
 }
 
-/// `.command("x", "description")` de commander: une sous-commande exécutable (un autre
-/// programme), et l'appel rend le parent, pas la sous-commande.
+/// commander's `.command("x", "description")`: an executable subcommand (another program), and
+/// the call returns the parent, not the subcommand.
 fn is_executable(call: &CallExpression<'_>) -> bool {
     call.arguments
         .get(1)
@@ -450,7 +451,7 @@ fn is_executable(call: &CallExpression<'_>) -> bool {
         .is_some_and(|e| object_of(e).is_none() && !is_function(e))
 }
 
-/// La valeur booléenne littérale de la propriété `name`; `None` si absente ou calculée.
+/// The literal boolean value of property `name`; `None` if absent or computed.
 fn bool_prop(object: &ObjectExpression<'_>, name: &str) -> Option<bool> {
     match prop(object, name)?.get_inner_expression() {
         Expression::BooleanLiteral(b) => Some(b.value),
@@ -458,7 +459,7 @@ fn bool_prop(object: &ObjectExpression<'_>, name: &str) -> Option<bool> {
     }
 }
 
-/// `strict` d'une configuration de `parseArgs` (vrai par défaut); `None` si on ne sait pas.
+/// `strict` of a `parseArgs` configuration (true by default); `None` if it is not known.
 fn strictness(config: &ObjectExpression<'_>) -> Option<bool> {
     match prop(config, "strict") {
         Some(_) => bool_prop(config, "strict"),
@@ -467,7 +468,7 @@ fn strictness(config: &ObjectExpression<'_>) -> Option<bool> {
     }
 }
 
-/// Le premier argument est le littéral `false`.
+/// The first argument is the literal `false`.
 pub(super) fn literal_false(call: &CallExpression<'_>) -> bool {
     call.arguments
         .first()
@@ -484,13 +485,13 @@ impl Collector {
         self.server_call(it);
     }
 
-    /// `require("yargs")(args)` ou `require("commander").program.option(...)`: l'analyseur est
-    /// employé sans avoir de nom local.
+    /// `require("yargs")(args)` or `require("commander").program.option(...)`: the parser is
+    /// used without having a local name.
     pub(super) fn require_use(&mut self, it: &CallExpression<'_>) {
         self.require_chain_use(&it.callee, it.span);
     }
 
-    /// Même chose pour un accès sans appel: `require("config").port`.
+    /// The same for an access without a call: `require("config").port`.
     pub(super) fn require_chain_use(&mut self, start: &Expression<'_>, span: Span) {
         let mut current = start;
         for _ in 0..MAX_DEPTH {
@@ -516,8 +517,8 @@ impl Collector {
         self.detached_command(it);
     }
 
-    /// `new Command("sub")` ni ajoutée ni racine ici: ses drapeaux portent la portée `sub`, mais
-    /// la commande elle-même (et son parent) se décide ailleurs.
+    /// A `new Command("sub")` neither added nor a root here: its flags carry the scope `sub`,
+    /// but the command itself (and its parent) is decided elsewhere.
     fn detached_command(&mut self, it: &NewExpression<'_>) {
         if !self.libs.commander || !constructs(it, "Command") || !self.added.is_detached(it.span) {
             return;
@@ -538,9 +539,9 @@ impl Collector {
         self.unresolved_cli(line, &reason);
     }
 
-    // --- l'objet analyseur comme valeur ---
+    // --- the parser object as a value ---
 
-    /// L'expression rend-elle l'objet analyseur de commander ou de yargs (pas son résultat)?
+    /// Does the expression return the commander or yargs parser object (not its result)?
     pub(super) fn parser_value(&self, expr: &Expression<'_>, depth: usize) -> bool {
         if depth > MAX_DEPTH {
             return false;
@@ -560,7 +561,7 @@ impl Collector {
         })
     }
 
-    /// Une variable qui porte l'analyseur, ou le `program` importé de commander.
+    /// A variable that holds the parser, or the `program` imported from commander.
     pub(super) fn parser_ident(&self, name: &str) -> bool {
         if self.bindings.is_ambiguous(name) {
             return false;
@@ -571,12 +572,12 @@ impl Collector {
             })
     }
 
-    /// `new Command(...)` dans un fichier qui importe commander.
+    /// `new Command(...)` in a file that imports commander.
     pub(super) fn parser_new(&self, new: &NewExpression<'_>) -> bool {
         self.libs.commander && constructs(new, "Command")
     }
 
-    /// `createCommand(...)`, `yargs(...)`, ou une méthode qui rend l'analyseur appelée sur lui.
+    /// `createCommand(...)`, `yargs(...)`, or a method that returns the parser, called on it.
     pub(super) fn parser_call(&self, call: &CallExpression<'_>, depth: usize) -> bool {
         match method(call) {
             Some(name) => {
@@ -602,7 +603,7 @@ impl Collector {
             .is_some_and(|s| super::imports::package_of(&s.value.display().to_string()) == "yargs")
     }
 
-    /// Le module commander lui-même (`import * as c`, `require("commander")`).
+    /// The commander module itself (`import * as c`, `require("commander")`).
     fn is_commander_module(&self, expr: &Expression<'_>) -> bool {
         if let Some(name) = ident(expr) {
             return matches!(self.imports.local(name), Some((p, None)) if COMMANDER.contains(&p));
@@ -615,7 +616,7 @@ impl Collector {
             })
     }
 
-    /// `p = new Command()`: la variable porte désormais l'analyseur.
+    /// `p = new Command()`: the variable now holds the parser.
     pub(super) fn track_parser_assignment(&mut self, it: &AssignmentExpression<'_>) {
         if let (AssignmentOperator::Assign, AssignmentTarget::AssignmentTargetIdentifier(id)) =
             (it.operator, &it.left)
@@ -625,7 +626,7 @@ impl Collector {
         }
     }
 
-    /// `program.args` (et `rawArgs`) de commander: les arguments non déclarés, lus à la main.
+    /// commander's `program.args` (and `rawArgs`): the undeclared arguments, read by hand.
     pub(super) fn parser_args_read(&mut self, object: &Expression<'_>, property: &str, span: Span) {
         if !self.libs.commander || !matches!(property, "args" | "rawArgs") {
             return;
@@ -644,19 +645,19 @@ impl Collector {
         self.libs.yargs && !self.libs.commander
     }
 
-    /// Le fichier n'importe aucun analyseur: seule une chaîne venue d'ailleurs, à la forme sans
-    /// ambiguïté, est lue (comme commander).
+    /// The file imports no parser: only a chain that comes from elsewhere, with the
+    /// unambiguous form, is read (as commander).
     fn parser_free(&self) -> bool {
         !self.libs.commander && !self.libs.yargs
     }
 
-    /// `.command("x")` ouvre-t-il la portée `x` dans une chaîne? Oui pour commander et pour une
-    /// chaîne lue sans import d'analyseur; yargs déclare ses portées par constructeur d'options.
+    /// Does `.command("x")` open the scope `x` in a chain? Yes for commander and for a chain
+    /// read without a parser import; yargs declares its scopes through an options builder.
     fn commander_scoping(&self) -> bool {
         self.libs.commander || !self.libs.yargs
     }
 
-    /// L'origine de l'objet au pied de la chaîne `expr`.
+    /// The origin of the object at the foot of the chain `expr`.
     pub(super) fn chain_root(&self, expr: &Expression<'_>) -> Root {
         if self.parser_root(expr, 0) {
             return Root::Known;
@@ -669,7 +670,7 @@ impl Collector {
                     return Root::Known;
                 }
                 let param = self.bindings.is_param(name);
-                // Le paramètre d'un constructeur d'options yargs lu ici est l'analyseur d'ici.
+                // The parameter of a yargs options builder read here is the parser from here.
                 if param && !self.builder_scopes.is_empty() {
                     return Root::Known;
                 }
@@ -685,7 +686,7 @@ impl Collector {
         }
     }
 
-    /// Sans import d'analyseur, cet appel est-il lu comme une déclaration de commander?
+    /// Without a parser import, is this call read as a commander declaration?
     fn received_here(&self, it: &CallExpression<'_>) -> bool {
         if !self.parser_free() {
             return false;
@@ -697,7 +698,8 @@ impl Collector {
         }
     }
 
-    /// Un site par ligne: ce qui est déclaré ici l'est sur un analyseur venu d'ailleurs.
+    /// One site per line: what is declared here is declared on a parser that comes from
+    /// elsewhere.
     fn received_site(&mut self, it: &CallExpression<'_>) {
         let line = self.lines.of(method_span(it));
         if self.received_lines.insert(line) {
@@ -753,7 +755,7 @@ impl Collector {
             "alias" | "aliases" if commander => self.commander_alias(it),
             "helpCommand" | "addHelpCommand" if commander => self.commander_help_command(it),
             "helpOption" if commander => self.commander_help_option(it),
-            // `program.on("command:*", f)`: les commandes inconnues sont lues par l'écouteur.
+            // `program.on("command:*", f)`: unknown commands are read by the listener.
             "on" if commander
                 && it.arguments.first().and_then(arg_text).as_deref() == Some("command:*") =>
             {
@@ -778,7 +780,7 @@ impl Collector {
             ),
             "option" | "options" if yargs => self.yargs_option(it),
             key if yargs && KEY_METHODS.contains(&key) => self.yargs_keys(it, key),
-            // Les modules chargés déclarent leurs commandes et leurs drapeaux (`builder`).
+            // The loaded modules declare their commands and flags (`builder`).
             "commandDir" if yargs => {
                 let line = self.lines.of(method_span(it));
                 self.unresolved_cli(
@@ -791,7 +793,7 @@ impl Collector {
         }
     }
 
-    /// Suit une variable qui porte une commande ou une option construite.
+    /// Tracks a variable that holds a command or an option that was built.
     pub(super) fn track_declarator(&mut self, it: &VariableDeclarator<'_>) {
         let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) else {
             return;
@@ -825,7 +827,8 @@ impl Collector {
         }
     }
 
-    /// La commande d'un `new Command("x")` au pied d'une chaîne (variable passée à `addCommand`).
+    /// The command of a `new Command("x")` at the foot of a chain (variable passed to
+    /// `addCommand`).
     fn new_command_scope(&self, expr: &Expression<'_>) -> Option<Scope> {
         let mut current = expr;
         for _ in 0..MAX_DEPTH {
@@ -844,14 +847,14 @@ impl Collector {
         Some(Scope::Unknown)
     }
 
-    /// La portée de ce qu'une expression désigne: remonte la chaîne d'appels jusqu'à la
-    /// commande créée (`.command("x")`, `new Command("x")`) ou à la variable qui la porte.
+    /// The scope of what an expression stands for: climbs the call chain up to the command
+    /// that was created (`.command("x")`, `new Command("x")`) or to the variable that holds it.
     fn chain_scope(&self, expr: &Expression<'_>) -> Scope {
         self.chain_scope_at(expr, 0)
     }
 
-    /// Comme `chain_scope`, avec la profondeur de récursion: au-delà de la borne, la portée est
-    /// inconnue (donc le drapeau non énuméré).
+    /// Like `chain_scope`, with the recursion depth: beyond the bound, the scope is unknown
+    /// (so the flag is not enumerated).
     fn chain_scope_at(&self, expr: &Expression<'_>, depth: usize) -> Scope {
         if depth > MAX_DEPTH {
             return Scope::Unknown;
@@ -863,16 +866,16 @@ impl Collector {
         let mut current = expr;
         for _ in 0..MAX_DEPTH {
             if let Some(name) = ident(current) {
-                // Un nom lié plusieurs fois peut désigner une autre commande selon l'endroit.
+                // A name bound several times may stand for another command depending on where.
                 if self.commander_scoping() && self.bindings.is_ambiguous(name) {
                     return Scope::Unknown;
                 }
                 return self.commands.get(name).cloned().unwrap_or(Scope::Global);
             }
             if let Expression::NewExpression(new) = current.get_inner_expression() {
-                // Ajoutée par `addCommand` ou détachée (ni ajoutée ni racine ici), la commande
-                // porte son nom; sinon c'est le programme racine, dont le nom n'est pas une
-                // commande.
+                // Added by `addCommand` or detached (neither added nor a root here), the command
+                // carries its name; otherwise it is the root program, whose name is not a
+                // command.
                 return match new.arguments.first() {
                     Some(arg)
                         if constructs(new, "Command")
@@ -889,7 +892,7 @@ impl Collector {
             };
             let first = call.arguments.first();
             if self.commander_scoping() && method(call).as_deref() == Some("command") {
-                // `.command("x", "description")` rend le parent.
+                // `.command("x", "description")` returns the parent.
                 if is_executable(call) {
                     match receiver(call) {
                         Some(next) => {
@@ -912,8 +915,8 @@ impl Collector {
         Scope::Unknown
     }
 
-    /// La commande qu'un appel `.command("x")` crée: son chemin complet, parents compris
-    /// (`remote add` pour `program.command("remote").command("add")`).
+    /// The command a `.command("x")` call creates: its full path, parents included
+    /// (`remote add` for `program.command("remote").command("add")`).
     fn command_scope(&self, call: &CallExpression<'_>) -> Scope {
         self.command_scope_at(call, 0)
     }
@@ -930,7 +933,7 @@ impl Collector {
         }
     }
 
-    /// La portée d'un drapeau, ou `None` (et un site non énuméré) quand elle est inconnue.
+    /// The scope of a flag, or `None` (and an unenumerated site) when it is unknown.
     fn resolve_scope(&mut self, scope: Scope, span: Span) -> Option<Option<String>> {
         match scope {
             Scope::Global => Some(self.builder_scopes.last().cloned().flatten()),
@@ -963,7 +966,7 @@ impl Collector {
         self.recognise(Family::Flag, library);
     }
 
-    /// Un argument positionnel est un élément de la famille des drapeaux, nommé comme déclaré.
+    /// A positional argument is an element of the flag family, named as declared.
     fn add_positional(&mut self, name: String, span: Span, scope: Option<String>, library: &str) {
         let known = self.out.found.iter().any(|f| {
             f.family == Family::Flag
@@ -972,8 +975,8 @@ impl Collector {
                 && bare_name(&f.name) == bare_name(&name)
         });
         if !known {
-            // Une clé nommée plus tôt par `.default("x")` dans la même portée était ce
-            // positionnel, pas un drapeau.
+            // A key named earlier by `.default("x")` in the same scope was this positional, not a
+            // flag.
             if library == "yargs" {
                 let flag = dashed(bare_name(&name));
                 self.out.found.retain(|f| {
@@ -987,7 +990,7 @@ impl Collector {
         }
     }
 
-    /// `.argument("<file>")` et `.arguments("<a> [b]")`.
+    /// `.argument("<file>")` and `.arguments("<a> [b]")`.
     fn commander_argument(&mut self, it: &CallExpression<'_>, plural: bool) {
         let Some(arg) = it.arguments.first() else {
             return;
@@ -1033,7 +1036,7 @@ impl Collector {
         }
     }
 
-    /// `.positional("name", { ... })` de yargs: nommé `<name>` sauf si la commande l'a déjà.
+    /// yargs's `.positional("name", { ... })`: named `<name>` unless the command already has it.
     fn yargs_positional(&mut self, it: &CallExpression<'_>) {
         let span = method_span(it);
         let Some(first) = it.arguments.first() else {
@@ -1089,8 +1092,8 @@ impl Collector {
         }
     }
 
-    /// `parent.addCommand(sub)`: la commande se nomme `parent sub` (`sub` sous le programme),
-    /// comme la portée des drapeaux posés sur `sub`. Un nom ou un parent inconnu n'est pas deviné.
+    /// `parent.addCommand(sub)`: the command is named `parent sub` (`sub` under the program),
+    /// like the scope of the flags set on `sub`. An unknown name or parent is not guessed.
     fn commander_add_command(&mut self, it: &CallExpression<'_>) {
         let span = method_span(it);
         let sub = it.arguments.first().and_then(|a| a.as_expression());
@@ -1123,7 +1126,7 @@ impl Collector {
         self.recognise(Family::Command, "commander");
     }
 
-    /// Donne leur chemin complet aux commandes et drapeaux déjà vus sous le nom `old`.
+    /// Gives their full path to the commands and flags already seen under the name `old`.
     fn rename_scope(&mut self, old: &str, new: &str) {
         let renamed = |name: &str| {
             if name == old {
@@ -1146,9 +1149,9 @@ impl Collector {
         }
     }
 
-    /// `.alias("x")` et `.aliases(["x", "y"])` s'ajoutent au détail de la commande dont la
-    /// chaîne vient. Un alias calculé est un nom de commande qu'on ne voit pas; sans argument,
-    /// l'appel lit les alias.
+    /// `.alias("x")` and `.aliases(["x", "y"])` are added to the detail of the command the chain
+    /// comes from. A computed alias is a command name that is not seen; without an argument,
+    /// the call reads the aliases.
     fn commander_alias(&mut self, it: &CallExpression<'_>) {
         let Some(first) = it.arguments.first() else {
             return;
@@ -1165,7 +1168,7 @@ impl Collector {
         let scope = receiver(it).map(|r| self.chain_scope(r));
         let name = match scope {
             Some(Scope::Command(name)) => name,
-            // Un alias du programme lui-même ne s'emploie pas en ligne de commande.
+            // An alias of the program itself is not used on the command line.
             Some(Scope::Global) | None => return,
             Some(Scope::Unknown) => {
                 self.unresolved(
@@ -1176,15 +1179,15 @@ impl Collector {
                 return;
             }
         };
-        // `new Command("x").alias("y")` se lit avant le `addCommand` qui déclare `x`: les alias
-        // se rattachent à la fin du fichier (`attach_aliases`).
+        // `new Command("x").alias("y")` is read before the `addCommand` that declares `x`: the
+        // aliases are attached at the end of the file (`attach_aliases`).
         let line = self.lines.of(span);
         self.pending_aliases.push((name, aliases, line));
     }
 
-    /// Ajoute les alias lus au détail de leur commande, une fois toutes les commandes vues (et
-    /// renommées par `addCommand`). Un alias d'une commande déclarée ailleurs (une
-    /// `new Command("x")` attachée dans un autre fichier) est un nom qu'on ne peut pas rattacher.
+    /// Adds the aliases that were read to the detail of their command, once all commands are
+    /// seen (and renamed by `addCommand`). An alias of a command declared elsewhere (a
+    /// `new Command("x")` attached in another file) is a name that cannot be attached.
     pub(super) fn attach_aliases(&mut self) {
         for (name, aliases, line) in std::mem::take(&mut self.pending_aliases) {
             let suffix = format!(" {name}");
@@ -1209,8 +1212,8 @@ impl Collector {
         }
     }
 
-    /// `.helpCommand("assist [command]")` (et `addHelpCommand`): la commande d'aide renommée.
-    /// `helpCommand(true | false)` garde ou retire la commande `help` implicite.
+    /// `.helpCommand("assist [command]")` (and `addHelpCommand`): the renamed help command.
+    /// `helpCommand(true | false)` keeps or removes the implicit `help` command.
     fn commander_help_command(&mut self, it: &CallExpression<'_>) {
         let Some(first) = it.arguments.first().and_then(|a| a.as_expression()) else {
             return;
@@ -1252,7 +1255,7 @@ impl Collector {
         self.recognise(Family::Command, "commander");
     }
 
-    /// `.helpOption("-e, --HELP")`: le drapeau d'aide renommé; `helpOption(false)` le retire.
+    /// `.helpOption("-e, --HELP")`: the renamed help flag; `helpOption(false)` removes it.
     fn commander_help_option(&mut self, it: &CallExpression<'_>) {
         let Some(first) = it.arguments.first() else {
             return;
@@ -1294,7 +1297,7 @@ impl Collector {
         }
     }
 
-    /// `.addOption(new Option("-p, --port <n>").default(1))`, ou une variable qui le porte.
+    /// `.addOption(new Option("-p, --port <n>").default(1))`, or a variable that holds it.
     fn commander_add_option(&mut self, it: &CallExpression<'_>) {
         let span = method_span(it);
         let Some(scope) = self.flag_scope(it) else {
@@ -1315,7 +1318,7 @@ impl Collector {
         }
     }
 
-    /// Le texte des drapeaux d'un `new Option("...")`, à travers les appels chaînés.
+    /// The flags text of a `new Option("...")`, through chained calls.
     fn option_spec(&self, expr: &Expression<'_>) -> Option<String> {
         let mut current = expr;
         for _ in 0..MAX_DEPTH {
@@ -1337,10 +1340,10 @@ impl Collector {
         None
     }
 
-    /// `.version(v, "-v, --version", "description")` déclare un drapeau; par défaut
-    /// `-V, --version`. La version elle-même peut être calculée (`pkg.version`).
+    /// `.version(v, "-v, --version", "description")` declares a flag; by default
+    /// `-V, --version`. The version itself may be computed (`pkg.version`).
     fn commander_version(&mut self, it: &CallExpression<'_>) {
-        // `.version()` sans argument lit la version, il ne déclare rien.
+        // `.version()` without an argument reads the version, it declares nothing.
         if it.arguments.is_empty() {
             return;
         }
@@ -1355,7 +1358,7 @@ impl Collector {
         }
     }
 
-    /// `new Option("-p, --port").env("PORT")` lit la variable `PORT`.
+    /// `new Option("-p, --port").env("PORT")` reads the variable `PORT`.
     fn commander_env(&mut self, it: &CallExpression<'_>) {
         let span = method_span(it);
         match it.arguments.first().and_then(arg_text) {
@@ -1372,15 +1375,15 @@ impl Collector {
 
     // --- yargs ---
 
-    /// `.command(...)` de yargs, dont le constructeur d'options donne les drapeaux de la
-    /// commande: on lit les arguments nous-mêmes pour ouvrir la portée pendant sa visite.
+    /// yargs's `.command(...)`, whose options builder gives the flags of the command: the
+    /// arguments are read here to open the scope while the builder is visited.
     pub(super) fn yargs_command<'a>(&mut self, it: &CallExpression<'a>) -> bool {
         if !self.yargs_active() || method(it).as_deref() != Some("command") {
             return false;
         }
         self.visit_expression(&it.callee);
-        // `Some(portée)`: la commande est lue, et ses drapeaux prennent cette portée (`None` pour
-        // la commande par défaut au premier niveau).
+        // `Some(scope)`: the command is read, and its flags take this scope (`None` for the
+        // default command at the first level).
         let scope = self.yargs_register(it);
         for (index, arg) in it.arguments.iter().enumerate() {
             let scoped = scope.is_some() && is_builder(it, index);
@@ -1395,8 +1398,8 @@ impl Collector {
         true
     }
 
-    /// Enregistre la commande; rend la portée de ses drapeaux: son nom, ou pour la commande par
-    /// défaut (`$0`, `*`) la portée où elle est déclarée (`None` au premier niveau).
+    /// Registers the command; returns the scope of its flags: its name, or for the default
+    /// command (`$0`, `*`) the scope where it is declared (`None` at the first level).
     fn yargs_register(&mut self, it: &CallExpression<'_>) -> Option<Option<String>> {
         let span = method_span(it);
         let first = it.arguments.first().and_then(|a| a.as_expression())?;
@@ -1407,11 +1410,11 @@ impl Collector {
                 spec.map(Expression::get_inner_expression),
                 Some(Expression::TemplateLiteral(_) | Expression::BinaryExpression(_))
             );
-            // Un module de commande est le seul argument (`.command(require("./serve"))`).
+            // A command module is the only argument (`.command(require("./serve"))`).
             if object.is_some() || literal_like || it.arguments.len() > 1 {
                 self.unresolved(Family::Command, span, NOT_LITERAL_COMMAND);
             } else {
-                // Le module porte aussi le constructeur d'options: ses drapeaux sont cachés.
+                // The module also holds the options builder: its flags are hidden.
                 let line = self.lines.of(span);
                 self.unresolved_cli(
                     line,
@@ -1425,8 +1428,8 @@ impl Collector {
             .and_then(|o| prop(o, "aliases"))
             .and_then(texts)
             .unwrap_or_default();
-        // `$0` et `*` désignent la commande par défaut (doc de yargs, «Default Commands»), y
-        // compris parmi les alias (`["serve", "$0"]`): ce n'est pas une commande nommée.
+        // `$0` and `*` stand for the default command (yargs docs, "Default Commands"), also
+        // among the aliases (`["serve", "$0"]`): it is not a named command.
         let default =
             specs.iter().any(|s| is_default_spec(s)) || aliases.iter().any(|a| is_default_spec(a));
         aliases.retain(|a| !is_default_spec(a));
@@ -1438,8 +1441,8 @@ impl Collector {
                 self.unresolved(Family::Command, span, "command name is empty");
                 return None;
             };
-            // Seulement la commande par défaut: ses positionnels et ses options sont ceux du
-            // niveau où elle est déclarée.
+            // Only the default command: its positionals and options are those of the level
+            // where it is declared.
             self.recognise(Family::Command, "yargs");
             for token in positional
                 .as_deref()
@@ -1489,8 +1492,8 @@ impl Collector {
         Some(Some(name))
     }
 
-    /// Le constructeur d'options d'une commande: fonction (lue pendant la visite), objet
-    /// littéral (lu ici) ou autre chose (non énumérable).
+    /// The options builder of a command: a function (read during the visit), an object literal
+    /// (read here) or something else (not enumerable).
     fn yargs_builder(
         &mut self,
         it: &CallExpression<'_>,
@@ -1515,7 +1518,7 @@ impl Collector {
         }
     }
 
-    /// `.option("port", { alias: "p" })` et `.option({ port: {...} })`.
+    /// `.option("port", { alias: "p" })` and `.option({ port: {...} })`.
     fn yargs_option(&mut self, it: &CallExpression<'_>) {
         let span = method_span(it);
         let Some(first) = it.arguments.first() else {
@@ -1537,11 +1540,11 @@ impl Collector {
         }
     }
 
-    /// Les méthodes de yargs qui font d'une clé une option analysée sans passer par `.option()`:
+    /// The yargs methods that make a key a parsed option without going through `.option()`:
     /// `.boolean("x")`, `.default({ port: 80 })`, `.alias("p", "port")`, `.group(["a"], "G")`...
-    /// La clé peut être une chaîne, un tableau de chaînes ou les clés d'un objet.
+    /// The key may be a string, an array of strings or the keys of an object.
     fn yargs_keys(&mut self, it: &CallExpression<'_>, method_name: &str) {
-        // Sur l'analyseur seulement: `.string("x")` d'un autre objet n'est pas une option.
+        // On the parser only: `.string("x")` of another object is not an option.
         if receiver(it).is_none_or(|r| self.chain_root(r) != Root::Known) {
             return;
         }
@@ -1551,18 +1554,18 @@ impl Collector {
         };
         let pairs = matches!(method_name, "implies" | "conflicts");
         let Some(first) = it.arguments.first().and_then(|a| a.as_expression()) else {
-            // `.config()` sans argument déclare `--config`.
+            // `.config()` without an argument declares `--config`.
             if method_name == "config" {
                 self.yargs_flag("config", &[], None, scope, span);
             }
             return;
         };
-        // `.demand(2)`: un nombre de commandes, pas une clé.
+        // `.demand(2)`: a number of commands, not a key.
         if matches!(first.get_inner_expression(), Expression::NumericLiteral(_)) {
             return;
         }
         if let Some(object) = object_of(first) {
-            // L'objet de `.config({...})` porte des valeurs, pas des options.
+            // The object of `.config({...})` holds values, not options.
             if method_name == "config" {
                 return;
             }
@@ -1606,8 +1609,8 @@ impl Collector {
         }
     }
 
-    /// `.alias(k, autres)` réunit les noms; `.implies(k, autres)` et `.conflicts` nomment deux
-    /// options distinctes; les autres méthodes nomment `k` seule.
+    /// `.alias(k, others)` joins the names; `.implies(k, others)` and `.conflicts` name two
+    /// distinct options; the other methods name `k` alone.
     fn yargs_pair(
         &mut self,
         method_name: &str,
@@ -1622,14 +1625,14 @@ impl Collector {
         }
         self.yargs_flag(key, &[], None, scope.clone(), span);
         for other in others {
-            // `implies("a", "no-b")` désigne l'option `b`.
+            // `implies("a", "no-b")` stands for the option `b`.
             let other = other.strip_prefix("no-").unwrap_or(other);
             self.yargs_flag(other, &[], None, scope.clone(), span);
         }
     }
 
-    /// Une option de yargs, fusionnée avec celle qui porte déjà l'un de ses noms dans la même
-    /// portée (`.option("port")` puis `.default("port", 80)` ou `.alias("p", "port")`).
+    /// A yargs option, merged with the one that already holds one of its names in the same
+    /// scope (`.option("port")` then `.default("port", 80)` or `.alias("p", "port")`).
     fn yargs_flag(
         &mut self,
         key: &str,
@@ -1638,7 +1641,7 @@ impl Collector {
         scope: Option<String>,
         span: Span,
     ) {
-        // `.default("x", 1)` sur le positionnel `x` de la commande: c'est le positionnel.
+        // `.default("x", 1)` on the positional `x` of the command: it is the positional.
         let positional = self.out.found.iter().any(|f| {
             f.family == Family::Flag
                 && f.scope == scope
@@ -1683,7 +1686,7 @@ impl Collector {
         existing.detail = join_flag_detail(&merged, kind.as_deref());
     }
 
-    /// Un drapeau décrit par une clé et, éventuellement, un objet d'options (`alias`, `type`).
+    /// A flag described by a key and, possibly, an options object (`alias`, `type`).
     fn option_entry(
         &mut self,
         key: &str,
@@ -1715,7 +1718,7 @@ impl Collector {
             let aliases: Vec<String> = aliases.split(' ').map(str::to_string).collect();
             let aliases: Vec<String> = aliases.into_iter().filter(|a| !a.is_empty()).collect();
             let kind = (!kind.is_empty()).then_some(kind);
-            // Les noms d'alias sont déjà avec tirets: `dashed` les laisse tels quels.
+            // The alias names already have dashes: `dashed` leaves them as they are.
             self.yargs_flag(key, &aliases, kind, scope, span);
             return;
         }
@@ -1734,7 +1737,7 @@ impl Collector {
         );
     }
 
-    /// Les entrées d'un objet `{ nom: { alias, type }, ... }`.
+    /// The entries of an object `{ name: { alias, type }, ... }`.
     fn options_object(
         &mut self,
         object: &ObjectExpression<'_>,
@@ -1763,7 +1766,7 @@ impl Collector {
 
     // --- util.parseArgs ---
 
-    /// Est-ce `parseArgs` de `node:util` (importé sous son nom, ou membre du module)?
+    /// Is this `parseArgs` of `node:util` (imported under its name, or a member of the module)?
     fn is_parse_args(&self, it: &CallExpression<'_>, member: Option<&str>) -> bool {
         if !self.libs.util {
             return false;
@@ -1780,8 +1783,8 @@ impl Collector {
         }
     }
 
-    /// Les positionnels de `parseArgs`: sans `allowPositionals` il n'y a pas de commande; sinon
-    /// (ou si on ne sait pas) elles se lisent à la main, donc ne sont pas énumérables.
+    /// The positionals of `parseArgs`: without `allowPositionals` there is no command;
+    /// otherwise (or if it is not known) they are read by hand, so they are not enumerable.
     fn parse_args_positionals(
         &mut self,
         it: &CallExpression<'_>,
@@ -1796,7 +1799,7 @@ impl Collector {
                     _ => None,
                 },
                 None if config.properties.iter().any(|p| p.is_spread()) => None,
-                // Sans `strict`, les positionnels sont permis par défaut.
+                // Without `strict`, positionals are allowed by default.
                 None => match strictness(config) {
                     Some(true) => Some(false),
                     Some(false) => Some(true),
@@ -1838,7 +1841,7 @@ impl Collector {
                 "parseArgs configuration contains a spread",
             );
         }
-        // `strict: false` accepte des options non déclarées; `tokens` les rend à lire à la main.
+        // `strict: false` accepts undeclared options; `tokens` leaves them to be read by hand.
         if strictness(config) != Some(true) {
             self.unresolved(Family::Flag, span, UNDECLARED);
         }
@@ -1858,9 +1861,9 @@ impl Collector {
         }
     }
 
-    // --- arguments lus à la main, analyseurs sans détecteur ---
+    // --- arguments read by hand, parsers without a detector ---
 
-    /// `process`, `Bun` ou `Deno`: l'objet global dont on lit les arguments.
+    /// `process`, `Bun` or `Deno`: the global object whose arguments are read.
     fn argv_owner(&self, object: &Expression<'_>) -> Option<&'static str> {
         if self.is_process(object) {
             return Some("process");
@@ -1872,8 +1875,8 @@ impl Collector {
         }
     }
 
-    /// Le début de la lecture des arguments que `expr` est (`process.argv`, `Bun.argv`,
-    /// `Deno.args`, ou un nom importé de `process` sous le nom `argv`).
+    /// Where `expr` starts, if it reads the arguments (`process.argv`, `Bun.argv`,
+    /// `Deno.args`, or a name imported from `process` as `argv`).
     fn argv_start(&self, expr: &Expression<'_>) -> Option<u32> {
         if let Some(name) = ident(expr) {
             return self
@@ -1887,7 +1890,7 @@ impl Collector {
         argv_reason(owner, &property).map(|_| member.span().start)
     }
 
-    /// Les arguments que `expr` rend tels quels: `process.argv`, `process.argv.slice(2)`,
+    /// The arguments that `expr` returns as they are: `process.argv`, `process.argv.slice(2)`,
     /// `hideBin(process.argv)`.
     fn argv_passed(&self, expr: &Expression<'_>) -> Option<u32> {
         let mut current = expr;
@@ -1907,7 +1910,7 @@ impl Collector {
         None
     }
 
-    /// Un analyseur appelé reçoit les arguments tels quels: ce n'est pas une lecture à la main.
+    /// A parser that is called receives the arguments as they are: it is not a read by hand.
     pub(super) fn mark_parser_args(&mut self, it: &CallExpression<'_>) {
         let parse = matches!(method(it).as_deref(), Some("parse" | "parseAsync"))
             && receiver(it).is_some_and(|r| self.parser_root(r, 0));
@@ -1924,7 +1927,7 @@ impl Collector {
         }
     }
 
-    /// Une expression qui rend un objet de commander ou de yargs (au pied de sa chaîne).
+    /// An expression that returns a commander or yargs object (at the foot of its chain).
     pub(super) fn parser_root(&self, expr: &Expression<'_>, depth: usize) -> bool {
         if depth > MAX_DEPTH {
             return false;
@@ -1960,7 +1963,7 @@ impl Collector {
                 .is_some_and(|p| COMMANDER.contains(&p) || p == "yargs")
     }
 
-    /// `process.argv`, `Bun.argv`, `Deno.args` lus ailleurs que passés à un analyseur.
+    /// `process.argv`, `Bun.argv`, `Deno.args` read anywhere other than passed to a parser.
     pub(super) fn argv_member(&mut self, object: &Expression<'_>, property: &str, span: Span) {
         let reason = self
             .argv_owner(object)
@@ -1972,9 +1975,9 @@ impl Collector {
         }
     }
 
-    /// `process.argv[0]` et `[1]` sont l'exécutable et le script, pas des arguments.
+    /// `process.argv[0]` and `[1]` are the executable and the script, not arguments.
     pub(super) fn allow_argv_index(&mut self, object: &Expression<'_>, index: &Expression<'_>) {
-        // `Deno.args` ne contient que les arguments: son indice 0 en est déjà un.
+        // `Deno.args` holds only the arguments: its index 0 is already one.
         if as_member(object).is_some_and(|m| member_name(m).as_deref() == Some("args")) {
             return;
         }
@@ -1986,7 +1989,7 @@ impl Collector {
         }
     }
 
-    /// Un nom importé de `process` sous le nom `argv`, lu ailleurs que passé à un analyseur.
+    /// A name imported from `process` as `argv`, read anywhere other than passed to a parser.
     pub(super) fn argv_name_use(&mut self, id: &oxc_ast::ast::IdentifierReference<'_>) {
         if self.argv_names.contains(id.name.as_str())
             && !self.bindings.is_ambiguous(id.name.as_str())
@@ -2013,7 +2016,7 @@ impl Collector {
         }
     }
 
-    /// Un site par paquet d'analyse d'arguments qu'aucun détecteur ne lit.
+    /// One site per argument-parsing package that no detector reads.
     pub(super) fn report_unsupported_parsers(&mut self) {
         let mut seen = HashSet::new();
         let sites: Vec<(u32, String)> = self
@@ -2030,8 +2033,8 @@ impl Collector {
         }
     }
 
-    /// Les lectures directes des arguments: elles comptent même à côté d'un analyseur, car un
-    /// `if (process.argv[2] === "doctor")` déclare une commande que l'analyseur ne voit pas.
+    /// The direct reads of the arguments: they count even next to a parser, because an
+    /// `if (process.argv[2] === "doctor")` declares a command that the parser does not see.
     pub(super) fn report_raw_arguments(&mut self) {
         let sites = std::mem::take(&mut self.argv_sites);
         for (line, reason) in sites {
@@ -2039,15 +2042,14 @@ impl Collector {
         }
     }
 
-    /// Des arguments qu'on ne sait pas lire cachent aussi bien des drapeaux que des
-    /// sous-commandes.
+    /// Arguments that cannot be read hide flags as well as subcommands.
     fn unresolved_cli(&mut self, line: u32, reason: &str) {
         self.unresolved_at(Family::Flag, line, reason);
         self.unresolved_at(Family::Command, line, reason);
     }
 }
 
-/// Le constructeur d'options d'une commande yargs est-il la fonction à l'indice `index`?
+/// Is the options builder of a yargs command the function at index `index`?
 fn is_builder(it: &CallExpression<'_>, index: usize) -> bool {
     let Some(expr) = it.arguments.get(index).and_then(|a| a.as_expression()) else {
         return false;

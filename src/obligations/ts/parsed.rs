@@ -1,15 +1,14 @@
-//! L'objet des arguments analysés par yargs (`argv`) quand yargs n'est pas strict: il porte
-//! aussi les drapeaux que personne n'a déclarés, donc chaque lecture doit correspondre à une
-//! option ou à un positionnel déclaré.
+//! The object of the arguments parsed by yargs (`argv`) when yargs is not strict: it also holds
+//! the flags nobody declared, so every read must match a declared option or positional.
 //!
-//! On suit l'objet comme `process` dans `leaks`: `yargs(...).argv`, `.parse()`, `.parseSync()`,
-//! `.parseAsync()`, les variables qui en portent un, et le premier paramètre des gestionnaires
-//! (`.command(..., handler)`, `.middleware(fn)`, `.check(fn)`). Une lecture `argv.x`,
-//! `argv["x"]`, `"x" in argv` ou `const { x } = argv` d'un nom non déclaré est un site Flag;
-//! toute autre forme (argument d'une fonction, étalement, accès calculé, reste, retour...) en
-//! est un aussi, car ce qu'on y lira ne se voit pas. `.strict()` ou `.strictOptions()` posé sur
-//! l'analyseur d'où vient l'objet (même chaîne, même variable, ou constructeur de la commande)
-//! fait refuser les drapeaux non déclarés: rien n'est alors à signaler pour cet objet.
+//! The object is followed like `process` in `leaks`: `yargs(...).argv`, `.parse()`,
+//! `.parseSync()`, `.parseAsync()`, the variables that hold one, and the first parameter of the
+//! handlers (`.command(..., handler)`, `.middleware(fn)`, `.check(fn)`). A read `argv.x`,
+//! `argv["x"]`, `"x" in argv` or `const { x } = argv` of an undeclared name is a Flag site;
+//! any other form (argument of a function, spread, computed access, rest, return...) is one
+//! too, because what is read from it is not seen. `.strict()` or `.strictOptions()` set on
+//! the parser the object comes from (same chain, same variable, or the command's builder)
+//! makes yargs refuse undeclared flags: nothing is then to report for that object.
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,15 +31,15 @@ use crate::obligations::Family;
 
 const LEAK: &str = "the parsed arguments object is passed on or taken apart while the parser accepts undeclared flags, so the flags read from it cannot be checked";
 
-/// Les clés que yargs met toujours dans l'objet (positionnels, nom du script, après `--`) et
-/// les options qu'il ajoute de lui-même.
+/// The keys yargs always puts in the object (positionals, script name, after `--`) and the
+/// options it adds by itself.
 const YARGS_KEYS: &[&str] = &["_", "$0", "--", "help", "version"];
 
-/// Les méthodes qui rendent l'objet analysé.
+/// The methods that return the parsed object.
 const RESULT_METHODS: &[&str] = &["parse", "parseSync", "parseAsync"];
 
-/// Le nom tel que yargs le range: sans tirets ni chevrons, en camelCase (`dry-run` et `dryRun`
-/// désignent la même option).
+/// The name as yargs stores it: without dashes or brackets, in camelCase (`dry-run` and
+/// `dryRun` stand for the same option).
 fn canonical(name: &str) -> String {
     let bare = name
         .trim_start_matches('-')
@@ -62,7 +61,7 @@ fn canonical(name: &str) -> String {
     out
 }
 
-/// La fonction reçue par un gestionnaire: `.command(cmd, desc, builder, handler)`,
+/// The function a handler receives: `.command(cmd, desc, builder, handler)`,
 /// `.command({ handler })`, `.middleware(fn)`, `.check(fn)`.
 fn handler<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
     let first = call.arguments.first()?.as_expression()?;
@@ -77,7 +76,7 @@ fn handler<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
     found.filter(|e| is_function(e))
 }
 
-/// Le premier paramètre d'une fonction (sa valeur par défaut retirée).
+/// The first parameter of a function (its default value removed).
 fn first_param<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e BindingPattern<'a>> {
     let params = match function.get_inner_expression() {
         Expression::ArrowFunctionExpression(f) => &f.params,
@@ -91,28 +90,26 @@ fn first_param<'e, 'a>(function: &'e Expression<'a>) -> Option<&'e BindingPatter
     })
 }
 
-/// L'analyseur d'où vient un objet: l'appel qui l'a créé (`yargs(...)`), le module importé
-/// appelé comme singleton (`yargs.argv`), une variable d'origine inconnue (un paramètre), ou
-/// une commande (pour un `.strict()` posé dans son constructeur d'options).
+/// The parser an object comes from: the call that created it (`yargs(...)`), the imported
+/// module used as a singleton (`yargs.argv`), a variable of unknown origin (a parameter), or
+/// a command (for a `.strict()` set in its options builder).
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
     Factory(u32),
     Singleton,
     Var(String),
-    /// La fin de l'appel `.command(...)`: les appels d'une chaîne commencent tous au même
-    /// endroit.
+    /// The end of the `.command(...)` call: the calls of a chain all start at the same place.
     Command(u32),
-    /// On ne sait pas: jamais strict.
+    /// Unknown: never strict.
     Unknown,
 }
 
-/// Les origines possibles d'un objet analysé; chacune est un ensemble d'analyseurs dont un
-/// seul strict suffit (la commande et son programme). L'objet n'est strict que si chaque
-/// origine l'est.
+/// The possible origins of a parsed object; each is a set of parsers of which one strict one
+/// is enough (the command and its program). The object is strict only if every origin is.
 type Origins = Vec<Vec<Key>>;
 
-/// Ce qu'on sait des analyseurs du fichier: l'analyseur de chaque variable, et ceux sur
-/// lesquels `.strict()` est posé.
+/// What is known about the file's parsers: the parser of each variable, and those that
+/// `.strict()` is set on.
 #[derive(Default)]
 struct Parsers {
     var_keys: HashMap<String, Key>,
@@ -120,7 +117,7 @@ struct Parsers {
 }
 
 impl Parsers {
-    /// L'analyseur au pied de la chaîne `expr`.
+    /// The parser at the foot of the chain `expr`.
     fn key_of(&self, c: &Collector, expr: &Expression<'_>) -> Key {
         let mut current = expr.get_inner_expression();
         for _ in 0..MAX_DEPTH {
@@ -155,7 +152,7 @@ impl Parsers {
         Key::Unknown
     }
 
-    /// L'objet refuse-t-il les drapeaux non déclarés, quelle que soit son origine?
+    /// Does the object refuse undeclared flags, whatever its origin?
     fn is_strict(&self, origins: &Origins) -> bool {
         !origins.is_empty()
             && origins.iter().all(|set| {
@@ -164,8 +161,8 @@ impl Parsers {
             })
     }
 
-    /// Les origines de l'objet passé à un gestionnaire: la commande et le programme pour
-    /// `.command`, le programme pour `.middleware` et `.check`.
+    /// The origins of the object passed to a handler: the command and the program for
+    /// `.command`, the program for `.middleware` and `.check`.
     fn handler_origins(&self, c: &Collector, call: &CallExpression<'_>) -> Origins {
         let program = receiver(call).map_or(Key::Unknown, |r| self.key_of(c, r));
         if method(call).as_deref() == Some("command") {
@@ -175,9 +172,9 @@ impl Parsers {
         }
     }
 
-    /// Les origines de l'objet analysé que rend `expr` (`None` si ce n'en est pas un): une
-    /// variable qui le porte, `<analyseur>.argv` ou `<analyseur>.parse()` (à travers
-    /// parenthèses, assertions de type et `await`).
+    /// The origins of the parsed object that `expr` returns (`None` if it is not one): a
+    /// variable that holds it, `<parser>.argv` or `<parser>.parse()` (through parentheses,
+    /// type assertions and `await`).
     fn result(
         &self,
         c: &Collector,
@@ -209,7 +206,7 @@ impl Parsers {
     }
 }
 
-/// Lit les sites de l'objet analysé de yargs.
+/// Reads the sites of yargs' parsed object.
 pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
     if !collector.yargs_active() {
         return;
@@ -220,8 +217,7 @@ pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
         vars: HashMap::new(),
         aliases: Vec::new(),
     };
-    // Un alias d'un alias peut être déclaré avant celui-ci: on relit jusqu'à ce que rien ne
-    // change.
+    // An alias of an alias can be declared before it: read again until nothing changes.
     for _ in 0..4 {
         let before = pre.size();
         pre.aliases.clear();
@@ -244,7 +240,7 @@ pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
     finder.visit_program(program);
 }
 
-/// Les noms déclarés (options, alias, positionnels), sous leur forme canonique.
+/// The declared names (options, aliases, positionals), in their canonical form.
 fn declared(c: &Collector, aliases: &[Vec<String>]) -> HashSet<String> {
     let mut names: HashSet<String> = YARGS_KEYS.iter().map(|k| (*k).to_string()).collect();
     for found in c.out.found.iter().filter(|f| f.family == Family::Flag) {
@@ -254,7 +250,7 @@ fn declared(c: &Collector, aliases: &[Vec<String>]) -> HashSet<String> {
             names.insert(canonical(token));
         }
     }
-    // `.alias("p", "port")`: un groupe dont un nom est déclaré l'est en entier.
+    // `.alias("p", "port")`: a group of which one name is declared is declared as a whole.
     for group in aliases {
         if group.iter().any(|n| names.contains(&canonical(n))) {
             names.extend(group.iter().map(|n| canonical(n)));
@@ -263,7 +259,7 @@ fn declared(c: &Collector, aliases: &[Vec<String>]) -> HashSet<String> {
     names
 }
 
-/// Avant la visite: les variables qui portent l'objet, les alias, les analyseurs stricts.
+/// Before the visit: the variables that hold the object, the aliases, the strict parsers.
 struct Prepass<'c> {
     c: &'c Collector,
     parsers: Parsers,
@@ -271,7 +267,7 @@ struct Prepass<'c> {
     aliases: Vec<Vec<String>>,
 }
 
-/// Cherche `.strict()` posé sur le paramètre `param` d'un constructeur d'options.
+/// Looks for `.strict()` set on the parameter `param` of an options builder.
 struct StrictScan<'p> {
     param: &'p str,
     found: bool,
@@ -288,7 +284,7 @@ impl<'a> Visit<'a> for StrictScan<'_> {
     }
 }
 
-/// `.strict()` ou `.strictOptions()`, sans `false`.
+/// `.strict()` or `.strictOptions()`, without `false`.
 fn is_strict_call(call: &CallExpression<'_>) -> bool {
     matches!(method(call).as_deref(), Some("strict" | "strictOptions")) && !literal_false(call)
 }
@@ -315,7 +311,7 @@ impl Prepass<'_> {
         }
     }
 
-    /// `.command(nom, desc, (y) => y.strict(), ...)`: la commande est stricte.
+    /// `.command(name, desc, (y) => y.strict(), ...)`: the command is strict.
     fn strict_builder(&mut self, call: &CallExpression<'_>) {
         if method(call).as_deref() != Some("command") {
             return;
@@ -371,8 +367,8 @@ fn is_result_call(c: &Collector, call: &CallExpression<'_>) -> bool {
 
 impl<'a> Visit<'a> for Prepass<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        // Sur l'analyseur seulement: `.strict()` de zod n'est pas celui de yargs. Un `.strict()`
-        // dont l'analyseur est inconnu ne rend rien strict.
+        // On the parser only: zod's `.strict()` is not yargs'. A `.strict()` whose parser is
+        // unknown makes nothing strict.
         if is_strict_call(it)
             && let Some(r) = receiver(it).filter(|r| self.c.parser_root(r, 0))
         {
@@ -427,13 +423,13 @@ struct Finder<'a, 'c> {
     vars: HashMap<String, Origins>,
     parsers: Parsers,
     declared: HashSet<String>,
-    /// Les gestionnaires vus dans un appel, pas encore ouverts: début de la fonction → nom de
-    /// son paramètre et origines de l'objet qu'il reçoit.
+    /// The handlers seen in a call, not yet opened: start of the function → name of its
+    /// parameter and origins of the object it receives.
     handlers: HashMap<u32, (String, Origins)>,
-    /// Les gestionnaires ouverts: leur paramètre désigne l'objet de leur commande, plus
-    /// précisément que l'union de tous les paramètres du même nom.
+    /// The open handlers: their parameter stands for their command's object, more precisely
+    /// than the union of all parameters of the same name.
     scopes: Vec<(u32, String, Origins)>,
-    /// Les nœuds ouverts, du programme au parent du nœud courant.
+    /// The open nodes, from the program to the parent of the current node.
     parents: Vec<AstKind<'a>>,
 }
 
@@ -458,8 +454,8 @@ impl<'a> Visit<'a> for Finder<'a, '_> {
 }
 
 impl<'a> Finder<'a, '_> {
-    /// Les origines de l'objet qu'un nom porte: le paramètre du gestionnaire ouvert le plus
-    /// proche, sinon toutes les liaisons du nom.
+    /// The origins of the object a name holds: the parameter of the nearest open handler,
+    /// otherwise all the bindings of the name.
     fn origins_of(&self, name: &str) -> Option<&Origins> {
         self.scopes
             .iter()
@@ -516,11 +512,11 @@ impl<'a> Finder<'a, '_> {
                         self.handlers
                             .insert(start, (id.name.as_str().to_string(), origins));
                     }
-                    // Sans paramètre, le gestionnaire ne reçoit pas l'objet; strict, tout nom
-                    // qu'il lit est déclaré.
+                    // Without a parameter, the handler does not receive the object; when strict,
+                    // every name it reads is declared.
                     None => {}
                     Some(_) if strict => {}
-                    // `([a]) =>`: une forme qu'on ne lit pas.
+                    // `([a]) =>`: a form that is not read.
                     Some(other) => self.leak(other.span()),
                 }
             }
@@ -528,7 +524,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    /// Une lecture du nom `name` sur l'objet analysé.
+    /// A read of the name `name` on the parsed object.
     fn read(&mut self, name: &str, span: Span) {
         if !self.declared.contains(&canonical(name)) {
             let reason = format!("argv.{name} is read but not declared");
@@ -553,7 +549,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    /// L'objet est à `span`: on remonte jusqu'au parent qui décide de ce qu'on en fait.
+    /// The object is at `span`: go up to the parent that decides what is done with it.
     fn result_use(&mut self, span: Span) {
         let mut child = span;
         let parents: Vec<AstKind<'a>> =

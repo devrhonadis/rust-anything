@@ -819,7 +819,7 @@ impl Server {
             )
             .current_dir(&cwd)
             .envs(sinks.iter().flat_map(crate::effects::Sinks::env))
-            // Une variable exportée dans le shell ne fait pas écrire un journal aux rejeux.
+            // A variable exported in the shell does not make replays write a journal.
             .env_remove(app::JOURNAL_ENV)
             .env("PORT", port.to_string())
             .env(app::FALLBACK_ENV, &log);
@@ -2779,10 +2779,10 @@ fn decode_base64_strict(input: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// `load_spec` lit chaque champ de `HTTP_TEXT_FIELDS` (la liste que le balayage des jokers
-    /// parcourt): un champ ajouté à la liste sans que `load_spec` le lise fait échouer ce test.
-    /// L'autre sens n'est pas tenu: un texte que `load_spec` ou `replay` se mettrait à lire sans
-    /// qu'il soit dans la liste passe ici, et le balayage ne le verrait pas.
+    /// `load_spec` reads every field of `HTTP_TEXT_FIELDS` (the list the wildcard sweep walks):
+    /// a field added to the list without `load_spec` reading it fails this test. The other
+    /// direction is not held: a text that `load_spec` or `replay` started to read without it
+    /// being in the list passes here, and the sweep would not see it.
     #[test]
     fn replay_reads_exactly_the_text_fields_the_shared_list_names() {
         let dir =
@@ -2801,7 +2801,7 @@ binary = true
 ",
         )
         .unwrap();
-        // Sans fichier attendu, rien n'est lu; un fichier d'un autre nom n'est pas un champ.
+        // Without an expected file, nothing is read; a file with another name is not a field.
         std::fs::write(dir.join(expected_file("a", "other")), "x").unwrap();
         let spec = load_spec(&dir, &case).unwrap();
         assert!(spec.body.is_none() && spec.effects.is_none());
@@ -2814,7 +2814,7 @@ binary = true
                 other => panic!("`{other}` is in HTTP_TEXT_FIELDS but load_spec does not read it"),
             };
             assert_eq!(read, Some(format!("<{field}>").into_bytes()), "{field}");
-            // `binary` ne concerne que le corps: les effets se lisent toujours comme du texte.
+            // `binary` only concerns the body: effects are always read as text.
             assert_eq!(binary_applies, field == BODY, "{field}");
         }
         let spec = load_spec(&dir, &case).unwrap();

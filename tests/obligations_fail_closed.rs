@@ -192,8 +192,8 @@ fn relative_star_reexports_are_resolved_against_the_inventory() {
     let ledger = repo.ledger();
     assert_eq!(ids(&ledger, Family::Export), ["export:src/more.ts#m"]);
     let lost = unresolved(&ledger, Family::Export);
-    // `./nothere`: ses noms ne sont pas listés, et le fichier absent n'est pas lu (un fichier
-    // généré peut s'y trouver à l'exécution).
+    // `./nothere`: its names are not listed, and the missing file is not read (a generated file
+    // may be there at run time).
     assert_eq!(lost.len(), 3, "{lost:?}");
     assert_eq!(lost[0].0, "src/index.ts:3");
     assert!(lost[0].1.contains("./nothere"));

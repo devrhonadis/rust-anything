@@ -1,11 +1,10 @@
-//! L'environnement lu sans `os.environ`: les variables qu'un shell ou `os.path.expandvars`
-//! développent dans une chaîne, et celles que des fonctions de la bibliothèque standard lisent pour
-//! l'application quand elle ne leur passe rien (`getpass.getuser`, `tempfile`, `expanduser`...).
+//! The environment read without `os.environ`: the variables that a shell or
+//! `os.path.expandvars` expand in a string, and those that standard library functions read for the
+//! application when it passes them nothing (`getpass.getuser`, `tempfile`, `expanduser`...).
 //!
-//! Une chaîne littérale nomme ses variables; une chaîne calculée passée à un shell ou à
-//! `expandvars` est un site. Ne sont pas des lectures: les paramètres du shell (`$1`, `$?`, `$$`),
-//! les variables que la commande affecte elle-même, le texte entre apostrophes, une liste
-//! d'arguments lancée sans shell.
+//! A literal string names its variables; a computed string passed to a shell or to `expandvars`
+//! is a site. These are not reads: the shell's parameters (`$1`, `$?`, `$$`), the variables that
+//! the command assigns itself, text between single quotes, an argument list run without a shell.
 
 use tree_sitter::Node;
 
@@ -24,11 +23,11 @@ const EXPANDUSER_NOT_LITERAL: &str =
 const TMP: &[&str] = &["TMPDIR", "TEMP", "TMP"];
 const GETTEXT: &[&str] = &["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"];
 
-/// L'argument qui remplace les variables lues: sa position et son mot-clé.
+/// The argument that replaces the variables read: its position and its keyword.
 type Overridden = Option<(usize, &'static str)>;
 
-/// Les fonctions de la bibliothèque standard (Python 3.13) qui lisent des variables nommées quand
-/// l'argument donné (position, mot-clé) manque ou vaut `None`.
+/// The standard library functions (Python 3.13) that read named variables when the given argument
+/// (position, keyword) is missing or is `None`.
 const STDLIB_READS: &[(&str, &[&str], Overridden)] = &[
     (
         "getpass.getuser",
@@ -58,21 +57,21 @@ const STDLIB_READS: &[(&str, &[&str], Overridden)] = &[
     ("gettext.translation", GETTEXT, Some((2, "languages"))),
     ("gettext.install", GETTEXT, None),
     ("time.tzset", &["TZ"], None),
-    // `shutil.which(cmd, mode, path=None)` cherche dans `PATH` (et lit `PATHEXT` sous Windows);
-    // `os.get_exec_path(env=None)` lit `PATH`. L'application demande elle-même le chemin de
-    // recherche: une obligation. Un processus lancé par son nom nu (`subprocess.run(["git"])`,
-    // `os.execvp`, `os.spawnlp`) cherche aussi dans `PATH`, mais c'est le système qui le fait
-    // pour trouver un programme, comme il lit `LD_LIBRARY_PATH` ou `HOME` pour ses propres
-    // besoins: la surface du système, pas celle de l'application, donc rien n'est nommé.
+    // `shutil.which(cmd, mode, path=None)` searches `PATH` (and reads `PATHEXT` on Windows);
+    // `os.get_exec_path(env=None)` reads `PATH`. The application asks for the search path
+    // itself: an obligation. A process started by its bare name (`subprocess.run(["git"])`,
+    // `os.execvp`, `os.spawnlp`) also searches `PATH`, but it is the system that does it to
+    // find a program, as it reads `LD_LIBRARY_PATH` or `HOME` for its own needs: the system's
+    // surface, not the application's, so nothing is named.
     ("shutil.which", &["PATH", "PATHEXT"], Some((2, "path"))),
     ("os.get_exec_path", &["PATH"], Some((0, "env"))),
 ];
 
-/// Les shells dont `-c` exécute la chaîne suivante.
+/// The shells whose `-c` runs the next string.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"];
 
 impl<'t> Ctx<'t> {
-    /// Les appels qui lisent l'environnement par expansion ou pour le compte de l'application.
+    /// The calls that read the environment by expansion or on behalf of the application.
     pub(super) fn expansion_call(&mut self, call: Node<'t>) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -92,7 +91,7 @@ impl<'t> Ctx<'t> {
                 let command = args.get(1, "cmd");
                 self.shell_command(command, &args, at, "loop.subprocess_shell");
             }
-            // `Path("~/x").expanduser()`, `p.expanduser()` dans un fichier qui importe pathlib.
+            // `Path("~/x").expanduser()`, `p.expanduser()` in a file that imports pathlib.
             "expanduser" if args.positional.is_empty() && self.imports.has("pathlib") => {
                 let literal = (receiver.kind() == "call")
                     .then(|| {
@@ -192,8 +191,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une fonction de `STDLIB_READS`: ses variables, sauf si l'argument qui les remplace est
-    /// donné.
+    /// A function of `STDLIB_READS`: its variables, unless the argument that replaces them is
+    /// given.
     fn stdlib_read(&mut self, q: &str, args: &Args<'t>, at: u32) {
         let Some((_, names, overridden)) = STDLIB_READS.iter().find(|(f, _, _)| *f == q) else {
             return;
@@ -205,7 +204,7 @@ impl<'t> Ctx<'t> {
         {
             return;
         }
-        // `which("/usr/bin/git")`: un chemin avec un dossier est essayé tel quel.
+        // `which("/usr/bin/git")`: a path with a folder is tried as it is.
         if q == "shutil.which"
             && args
                 .get(0, "cmd")
@@ -225,8 +224,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `expanduser("~/x")` lit la variable du dossier personnel; un chemin littéral qui ne
-    /// commence pas par `~` ne lit rien; `~user` passe par la base des comptes.
+    /// `expanduser("~/x")` reads the home directory variable; a literal path that does not start
+    /// with `~` reads nothing; `~user` goes through the account database.
     fn expanduser(
         &mut self,
         path: Option<Node<'t>>,
@@ -263,8 +262,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `subprocess.run(...)`: avec `shell=True`, la commande passe par le shell; sans, une liste
-    /// `["sh", "-c", "..."]` y passe aussi.
+    /// `subprocess.run(...)`: with `shell=True`, the command goes through the shell; without it, a
+    /// list `["sh", "-c", "..."]` goes through it too.
     fn subprocess(&mut self, args: &Args<'t>, at: u32, what: &str) {
         let command = args.get(0, "args");
         match args.keyword("shell").map(|s| self.text(s)) {
@@ -279,7 +278,7 @@ impl<'t> Ctx<'t> {
                 }
             }
             Some(_) => {
-                // `shell=` calculé: la chaîne passe peut-être par un shell.
+                // Computed `shell=`: the string may go through a shell.
                 let text = command.and_then(|c| literal_string(c, self.source));
                 let expands = match text {
                     Some(t) => {
@@ -295,8 +294,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `["sh", "-c", "cmd"]` (ou `create_subprocess_exec("bash", "-c", "cmd")`): la chaîne après
-    /// `-c` passe par le shell. Toute autre liste lance un programme sans shell.
+    /// `["sh", "-c", "cmd"]` (or `create_subprocess_exec("bash", "-c", "cmd")`): the string after
+    /// `-c` goes through the shell. Any other list starts a program without a shell.
     fn shell_list(&mut self, items: &[Node<'t>], args: &Args<'t>, at: u32, what: &str) {
         let Some(program) = items.first().and_then(|n| literal_string(*n, self.source)) else {
             return;
@@ -316,13 +315,13 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une commande passée à un shell: ses variables, ou un site.
+    /// A command passed to a shell: its variables, or a site.
     fn shell_command(&mut self, command: Option<Node<'t>>, args: &Args<'t>, at: u32, what: &str) {
         let Some(command) = command else {
             return;
         };
-        // `shell=True` avec une liste: le premier élément est la commande, les autres sont `$0`,
-        // `$1`... du shell.
+        // `shell=True` with a list: the first item is the command, the others are the shell's
+        // `$0`, `$1`...
         let command = if matches!(command.kind(), "list" | "tuple") {
             match named_children(command)
                 .into_iter()
@@ -345,8 +344,8 @@ impl<'t> Ctx<'t> {
         if scan.names.is_empty() {
             return;
         }
-        // `env=` remplace l'environnement du shell: ses clés littérales ne sont pas lues dans
-        // celui de l'application, et sans `**os.environ` aucune ne l'est.
+        // `env=` replaces the shell's environment: its literal keys are not read from the
+        // application's, and without `**os.environ` none is.
         let mut names = scan.names;
         if let Some(env) = args.keyword("env") {
             if env.kind() != "dictionary" {
@@ -380,19 +379,18 @@ impl<'t> Ctx<'t> {
     }
 }
 
-/// Ce qu'une commande de shell lit dans l'environnement.
+/// What a shell command reads from the environment.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Scan {
-    /// Les variables développées, dans l'ordre, sans doublon.
+    /// The variables expanded, in order, without duplicates.
     pub(super) names: Vec<String>,
-    /// Une expansion qu'on ne sait pas nommer: la raison du site.
+    /// An expansion that cannot be named: the reason for the site.
     pub(super) opaque: Option<&'static str>,
 }
 
-/// Les variables qu'un shell POSIX développe dans `command`: `$NAME`, `${NAME}`, `${NAME:-x}`,
-/// `~` en tête de mot (`HOME`). Les paramètres spéciaux et positionnels, le texte entre
-/// apostrophes, les caractères échappés et les variables que la commande affecte ne sont pas des
-/// lectures.
+/// The variables that a POSIX shell expands in `command`: `$NAME`, `${NAME}`, `${NAME:-x}`, `~` at
+/// the start of a word (`HOME`). Special and positional parameters, text between single quotes,
+/// escaped characters and the variables that the command assigns are not reads.
 pub(super) fn shell_names(command: &str) -> Scan {
     let chars: Vec<char> = command.chars().collect();
     let assigned = assigned_names(command);
@@ -473,7 +471,7 @@ pub(super) fn shell_names(command: &str) -> Scan {
     scan
 }
 
-/// Le début de `text` qui est un nom de variable du shell; vide s'il n'en commence pas un.
+/// The start of `text` that is a shell variable name; empty if it does not start one.
 fn identifier(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -486,12 +484,12 @@ fn identifier(text: &str) -> String {
     }
 }
 
-/// Le caractère `i` commence un mot du shell (ou la valeur d'une affectation).
+/// The character `i` starts a shell word (or the value of an assignment).
 fn word_start(chars: &[char], i: usize) -> bool {
     i == 0 || chars[i - 1].is_whitespace() || ";|&(=".contains(chars[i - 1])
 }
 
-/// Les variables que la commande affecte elle-même: `X=1`, `export X=1`, `for X in`, `read X`,
+/// The variables that the command assigns itself: `X=1`, `export X=1`, `for X in`, `read X`,
 /// `select X in`, `getopts spec X`.
 fn assigned_names(command: &str) -> Vec<String> {
     let tokens: Vec<&str> = command
@@ -539,9 +537,9 @@ fn assigned_names(command: &str) -> Vec<String> {
     out
 }
 
-/// Les variables que `os.path.expandvars` lit dans `text`: `$name` et `${name}` (et `%name%` pour
-/// `ntpath`), où le nom est fait de lettres, de chiffres et de `_` (seuls ceux qui commencent par
-/// une lettre ou `_` sont gardés: `$1` lirait une variable nommée `1`).
+/// The variables that `os.path.expandvars` reads in `text`: `$name` and `${name}` (and `%name%`
+/// for `ntpath`), where the name is made of letters, digits and `_` (only those that start with a
+/// letter or `_` are kept: `$1` would read a variable named `1`).
 pub(super) fn expandvars_names(text: &str, windows: bool) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out: Vec<String> = Vec::new();

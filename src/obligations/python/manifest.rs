@@ -1,15 +1,15 @@
-//! Les points d'entrée que les manifestes Python déclarent: `scripts=` et `entry_points=` de
-//! `setup.py`, `[options] scripts` et `[options.entry_points]` de `setup.cfg`,
-//! `[tool.setuptools] script-files`, `[project.entry-points.console_scripts]` et
-//! `[project.gui-scripts]` de `pyproject.toml`, et les scripts sans extension dont la première
-//! ligne lance Python.
+//! The entry points that Python manifests declare: `scripts=` and `entry_points=` of `setup.py`,
+//! `[options] scripts` and `[options.entry_points]` of `setup.cfg`,
+//! `[tool.setuptools] script-files`, `[project.entry-points.console_scripts]` and
+//! `[project.gui-scripts]` of `pyproject.toml`, and extensionless scripts whose first line runs
+//! Python.
 //!
-//! `[project.scripts]` (et `[tool.poetry.scripts]`) du `pyproject.toml` racine ne sont pas relus
-//! ici: `whole_app` les lit déjà, et le registre reçoit ses points d'entrée.
+//! `[project.scripts]` (and `[tool.poetry.scripts]`) of the root `pyproject.toml` are not read
+//! again here: `whole_app` already reads them, and the registry receives its entry points.
 //!
-//! Un script Python, ou le module d'une commande, qui existe dans le dépôt est rendu pour être lu
-//! en surface; ce qui ne peut pas l'être (un script shell, un module absent, une valeur calculée)
-//! devient un site sur les commandes, les drapeaux et l'environnement.
+//! A Python script, or the module of a command, that exists in the repository is returned to be
+//! read for its surface; what cannot be read (a shell script, a missing module, a computed value)
+//! becomes a site on the commands, the flags and the environment.
 
 use std::collections::BTreeSet;
 use std::io::Read as _;
@@ -25,44 +25,44 @@ use crate::obligations::gaps::Gap;
 use crate::ts::discover::{Package, Workspace};
 use crate::whole_app::EntryPoint;
 
-/// Ce qu'un exécutable installé peut lire et que sa déclaration ne dit pas.
+/// What an installed executable can read and its declaration does not say.
 const COMMAND: [Family; 3] = [Family::Command, Family::Flag, Family::Env];
 
-/// Les groupes de points d'entrée qui installent une commande.
+/// The entry point groups that install a command.
 const SCRIPT_GROUPS: [&str; 2] = ["console_scripts", "gui_scripts"];
 
-/// Les dossiers que la découverte range en tests: un script qui y vit n'est pas l'application.
+/// The folders that discovery treats as tests: a script that lives there is not the application.
 const TEST_DIRS: [&str; 3] = ["tests", "test", "testing"];
 
-/// Ce que les manifestes déclarent.
+/// What the manifests declare.
 #[derive(Default)]
 pub(in crate::obligations) struct Entries {
-    /// Les fichiers Python à lire en surface, triés: scripts, modules des commandes, fichiers à
-    /// shebang Python.
+    /// The Python files to read for their surface, sorted: scripts, command modules, files with a
+    /// Python shebang.
     pub files: Vec<String>,
-    /// Ce qui ne se lit pas.
+    /// What cannot be read.
     pub gaps: Vec<Gap>,
-    /// Un manifeste ou un shebang déclare au moins une commande.
+    /// A manifest or a shebang declares at least one command.
     pub cli: bool,
 }
 
-/// Une commande déclarée par `nom = module:attribut`.
+/// A command declared by `name = module:attribute`.
 struct Spec {
-    /// Le champ du manifeste, pour le message (`entry_points` `console_scripts`).
+    /// The manifest field, for the message (`entry_points` `console_scripts`).
     field: String,
-    /// Le manifeste et la ligne de la déclaration.
+    /// The manifest and the line of the declaration.
     site: String,
     text: String,
 }
 
-/// Un script déclaré par son chemin, relatif au manifeste.
+/// A script declared by its path, relative to the manifest.
 struct Script {
     field: String,
     site: String,
     path: String,
 }
 
-/// La lecture des manifestes d'un paquet.
+/// The reading of the manifests of one package.
 struct Collect<'a> {
     root: &'a Path,
     package: &'a Package,
@@ -71,8 +71,8 @@ struct Collect<'a> {
     gaps: Vec<Gap>,
 }
 
-/// Les points d'entrée déclarés par les manifestes de `workspace`. `files` sont tous les fichiers du
-/// dépôt (`gaps::repo_files`), `declared` ceux que `whole_app` a lus.
+/// The entry points declared by the manifests of `workspace`. `files` are all the files of the
+/// repository (`gaps::repo_files`), `declared` those that `whole_app` read.
 pub(in crate::obligations) fn entries(
     root: &Path,
     workspace: &Workspace,
@@ -93,8 +93,8 @@ pub(in crate::obligations) fn entries(
         collect.setup_cfg();
         collect.pyproject();
         if package.dir.is_empty() && crate::obligations::stays_inside(root, "pyproject.toml") {
-            // `[project.scripts]` du `pyproject.toml` racine, tel que `whole_app` l'a lu. Celui
-            // qu'un lien fait sortir du dépôt est déjà un site (`pyproject`).
+            // `[project.scripts]` of the root `pyproject.toml`, as `whole_app` read it. One that
+            // a link takes out of the repository is already a site (`pyproject`).
             for entry in declared
                 .iter()
                 .filter(|e| e.evidence == "pyproject.toml scripts")
@@ -148,8 +148,8 @@ impl Collect<'_> {
         });
     }
 
-    /// Le texte du manifeste `manifest`, s'il existe. Un manifeste qu'un lien fait sortir du dépôt
-    /// n'est pas ouvert: ce qu'il déclare reste un site.
+    /// The text of the manifest `manifest`, if it exists. A manifest that a link takes out of the
+    /// repository is not opened: what it declares stays a site.
     fn source(&mut self, manifest: &str) -> Option<String> {
         if !crate::obligations::stays_inside(self.root, manifest) {
             self.gap(
@@ -226,7 +226,7 @@ impl Collect<'_> {
         }
     }
 
-    /// `entry_points={"console_scripts": ["x = pkg.cli:main"]}`, ou le même texte au format INI.
+    /// `entry_points={"console_scripts": ["x = pkg.cli:main"]}`, or the same text in INI format.
     fn entry_points(&mut self, manifest: &str, value: Node, source: &str) {
         let at = |node: Node| format!("{manifest}:{}", line(node));
         const NOT_LITERAL: &str =
@@ -238,7 +238,7 @@ impl Collect<'_> {
                     for (spec, offset) in entry.values {
                         self.specs.push(Spec {
                             field: format!("setup() `entry_points` `{}`", entry.section),
-                            // La ligne de la valeur dans la chaîne, comptée depuis celle du littéral.
+                            // The line of the value in the string, counted from the literal's.
                             site: format!(
                                 "{manifest}:{}",
                                 (base + entry.line + offset).saturating_sub(2)
@@ -289,13 +289,13 @@ impl Collect<'_> {
                         ),
                     }
                 }
-                // `**autres`, ou une forme que la lecture ne connaît pas.
+                // `**others`, or a form that the reading does not know.
                 _ => self.gap(at(pair), String::from(NOT_LITERAL)),
             }
         }
     }
 
-    /// `[options] scripts =` et `[options.entry_points]` de `setup.cfg`.
+    /// `[options] scripts =` and `[options.entry_points]` of `setup.cfg`.
     fn setup_cfg(&mut self) {
         let manifest = self.path("setup.cfg");
         let Some(source) = self.source(&manifest) else {
@@ -344,7 +344,7 @@ impl Collect<'_> {
         }
     }
 
-    /// `[tool.setuptools] script-files`, `[project.entry-points.console_scripts]` et
+    /// `[tool.setuptools] script-files`, `[project.entry-points.console_scripts]` and
     /// `[project.gui-scripts]`.
     fn pyproject(&mut self) {
         let manifest = self.path("pyproject.toml");
@@ -431,7 +431,7 @@ impl Collect<'_> {
         }
     }
 
-    /// Rend les fichiers à lire, et un site pour ce qui ne se lit pas.
+    /// Returns the files to read, and a site for what cannot be read.
     fn resolve(&mut self, read: &mut BTreeSet<String>) {
         for script in std::mem::take(&mut self.scripts) {
             let Script {
@@ -439,9 +439,9 @@ impl Collect<'_> {
                 site,
                 path: written,
             } = script;
-            // Jugé tel qu'écrit, avant d'être ramené à la racine: derrière le dossier du paquet,
-            // `/usr/bin/x` aurait l'air d'un fichier du dépôt. Un manifeste n'a pas à faire lire
-            // un fichier de la machine.
+            // Judged as written, before it is brought back to the root: behind the package
+            // folder, `/usr/bin/x` would look like a file of the repository. A manifest has no
+            // business making us read a file of the machine.
             let inside = repo_path(&self.package.dir, &written)
                 .filter(|path| crate::obligations::stays_inside(self.root, path));
             let Some(path) = inside else {
@@ -510,7 +510,7 @@ impl Collect<'_> {
         }
     }
 
-    /// Le fichier du module `module`, sous la racine des sources du paquet ou son dossier.
+    /// The file of the module `module`, under the package's source root or its folder.
     fn module_file(&self, module: &str) -> Option<String> {
         let relative = module.replace('.', "/");
         let bases: BTreeSet<&str> = [self.package.src_root.as_str(), self.package.dir.as_str()]
@@ -524,7 +524,8 @@ impl Collect<'_> {
             };
             [format!("{base}.py"), format!("{base}/__init__.py")]
                 .into_iter()
-                // Un module qu'un lien fait sortir du dépôt n'est pas un module du dépôt.
+                // A module that a link takes out of the repository is not a module of the
+                // repository.
                 .find(|candidate| {
                     self.root.join(candidate).is_file()
                         && crate::obligations::stays_inside(self.root, candidate)
@@ -533,7 +534,7 @@ impl Collect<'_> {
     }
 }
 
-/// Une clé d'un fichier INI, avec ses lignes de valeur (texte, rang à partir de 1 depuis la clé).
+/// A key of an INI file, with its value lines (text, rank counted from 1 at the key).
 struct IniEntry {
     section: String,
     key: String,
@@ -541,13 +542,13 @@ struct IniEntry {
     values: Vec<(String, u32)>,
 }
 
-/// Les clés d'un texte INI comme `configparser` les lit: `clé = valeur` ou `clé: valeur`, une
-/// ligne indentée continue la valeur, `#` et `;` en début de ligne commentent. Les noms de clé
-/// sont mis en minuscules, comme `configparser` le fait.
+/// The keys of an INI text as `configparser` reads them: `key = value` or `key: value`, an
+/// indented line continues the value, `#` and `;` at the start of a line comment. Key names are
+/// lowercased, as `configparser` does.
 fn ini_entries(source: &str) -> Vec<IniEntry> {
     let mut out: Vec<IniEntry> = Vec::new();
     let mut section = String::new();
-    // La clé ouverte peut recevoir des lignes de continuation.
+    // The open key can receive continuation lines.
     let mut open = false;
     for (i, raw) in source.lines().enumerate() {
         let number = u32::try_from(i + 1).unwrap_or(u32::MAX);
@@ -589,8 +590,8 @@ fn ini_entries(source: &str) -> Vec<IniEntry> {
     out
 }
 
-/// La ligne de `source` qui affecte la clé `key` (`key =`, `"key" =`), sinon la première qui la
-/// contient, 1 à défaut.
+/// The line of `source` that assigns the key `key` (`key =`, `"key" =`), else the first that
+/// contains it, 1 by default.
 fn key_line(source: &str, key: &str) -> usize {
     let assigns = |l: &str| {
         let l = l.trim_start().trim_start_matches(['"', '\'']);
@@ -607,14 +608,14 @@ fn key_line(source: &str, key: &str) -> usize {
         .map_or(1, |i| i + 1)
 }
 
-/// `key_line` dans le fichier `file` du dépôt.
+/// `key_line` in the file `file` of the repository.
 fn line_with(root: &Path, file: &str, key: &str) -> usize {
     crate::obligations::read_inside(root, file).map_or(1, |t| key_line(&t, key))
 }
 
-/// Le chemin `written` d'un manifeste du dossier `dir`, ramené à la racine du dépôt (séparateurs
-/// `/`, sans `.` ni `..`). `None` s'il est absolu, porte un préfixe de lecteur ou remonte
-/// au-dessus de la racine.
+/// The path `written` of a manifest in the folder `dir`, brought back to the repository root
+/// (`/` separators, no `.` or `..`). `None` if it is absolute, has a drive prefix or climbs above
+/// the root.
 fn repo_path(dir: &str, written: &str) -> Option<String> {
     let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
     for component in Path::new(written).components() {
@@ -630,7 +631,7 @@ fn repo_path(dir: &str, written: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// La première ligne du fichier lance Python (`#!/usr/bin/env python3`, `#!/usr/bin/python`).
+/// The first line of the file runs Python (`#!/usr/bin/env python3`, `#!/usr/bin/python`).
 fn python_shebang(root: &Path, path: &str) -> bool {
     let Ok(file) = std::fs::File::open(root.join(path)) else {
         return false;
@@ -647,8 +648,8 @@ fn python_shebang(root: &Path, path: &str) -> bool {
             .any(|word| word.trim().starts_with("python"))
 }
 
-/// Les fichiers sans extension, hors dossiers écartés et dossiers de tests, dont la première ligne
-/// lance Python: un script exécutable que la découverte, qui ne prend que les `.py`, laisse.
+/// The extensionless files, outside skipped folders and test folders, whose first line runs
+/// Python: an executable script that discovery, which takes only `.py` files, leaves out.
 fn shebang_scripts(root: &Path, files: &[String]) -> Vec<String> {
     let skip = crate::lang::skip_dirs(Lang::Python);
     files
@@ -673,9 +674,9 @@ mod tests {
     #[test]
     fn ini_values_continue_on_indented_lines_and_keys_are_lowercased() {
         let entries = ini_entries(
-            "[options]\nScripts = bin/a, bin/b\n\n[options.entry_points]\n# commande\nconsole_scripts =\n    x = pkg.cli:main\n\ty = pkg.other:run\nother: z\n",
+            "[options]\nScripts = bin/a, bin/b\n\n[options.entry_points]\n# command\nconsole_scripts =\n    x = pkg.cli:main\n\ty = pkg.other:run\nother: z\n",
         );
-        // Section, clé, ligne et valeurs avec leur décalage.
+        // Section, key, line and values with their offset.
         type Shown<'a> = (&'a str, &'a str, u32, Vec<(&'a str, u32)>);
         let shown: Vec<Shown> = entries
             .iter()
@@ -719,10 +720,10 @@ mod tests {
             repo_path("sub", "../sibling/t.py").as_deref(),
             Some("sibling/t.py")
         );
-        // Absolu: jamais derrière le dossier du paquet.
+        // Absolute: never behind the package folder.
         assert_eq!(repo_path("sub", "/usr/bin/env"), None);
         assert_eq!(repo_path("", "/usr/bin/env"), None);
-        // Au-dessus de la racine.
+        // Above the root.
         assert_eq!(repo_path("", "../x"), None);
         assert_eq!(repo_path("sub", "../../x"), None);
         assert_eq!(repo_path("sub", "bin/../../../x"), None);

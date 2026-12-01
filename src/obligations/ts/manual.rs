@@ -1,9 +1,9 @@
-//! Routage écrit à la main et routage par convention de fichier: des routes qui existent sans
-//! qu'on puisse les nommer, donc des sites non énumérés.
+//! Hand-written routing and routing by file convention: routes that exist without being
+//! nameable, so unenumerated sites.
 //!
-//! - Le chemin d'un fichier peut être la route (`app/api/users/route.ts`, `pages/api/x.ts`...).
-//! - Un fichier qui importe un serveur et compare le chemin de la requête (`req.url === "/ping"`,
-//!   `switch (ctx.path)`, `req.url.startsWith("/api")`) route à la main.
+//! - A file's path can be the route (`app/api/users/route.ts`, `pages/api/x.ts`...).
+//! - A file that imports a server and compares the request path (`req.url === "/ping"`,
+//!   `switch (ctx.path)`, `req.url.startsWith("/api")`) routes by hand.
 
 use super::imports::Imports;
 use super::syntax::{as_call, as_member, ident, key_name, member_name, method, receiver};
@@ -16,7 +16,7 @@ use oxc_ast::ast::{
 
 const BY_HAND: &str = "the path is matched by hand";
 
-/// Les expressions qui lisent le chemin d'une requête.
+/// The expressions that read a request's path.
 const PATH_SUBJECTS: &[&[&str]] = &[
     &["req", "url"],
     &["req", "path"],
@@ -30,7 +30,7 @@ const PATH_SUBJECTS: &[&[&str]] = &[
     &["request", "nextUrl", "pathname"],
 ];
 
-/// Les méthodes qui comparent un texte à un motif.
+/// The methods that compare a text to a pattern.
 const MATCHERS: &[&str] = &[
     "startsWith",
     "endsWith",
@@ -43,9 +43,9 @@ const MATCHERS: &[&str] = &[
     "exec",
 ];
 
-/// La convention de fichier dont le chemin fait une route, s'il en suit une. Certaines
-/// conventions ne valent que si le fichier importe le framework (un dossier `pages/` peut n'avoir
-/// aucun rapport avec Next).
+/// The file convention that makes the path a route, if it follows one. Some conventions
+/// hold only if the file imports the framework (a `pages/` folder can have nothing to do with
+/// Next).
 pub(super) fn file_convention(path: &str, imports: &Imports) -> Option<&'static str> {
     let normalized = path.replace('\\', "/");
     let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
@@ -91,7 +91,7 @@ pub(super) fn file_convention(path: &str, imports: &Imports) -> Option<&'static 
     }
 }
 
-/// Le fichier importe-t-il un serveur (framework, `http`, koa, ou un framework sans détecteur)?
+/// Does the file import a server (framework, `http`, koa, or a framework without a detector)?
 pub(super) fn serves(imports: &Imports) -> bool {
     imports.all().iter().any(|i| {
         let package = i.package.as_str();
@@ -104,7 +104,7 @@ pub(super) fn serves(imports: &Imports) -> bool {
     })
 }
 
-/// `a.b.c` en segments; `None` si ce n'est pas une chaîne d'accès statiques sur un nom.
+/// `a.b.c` as segments; `None` if it is not a chain of static accesses on a name.
 fn dotted(expr: &Expression<'_>) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     let mut current = expr;
@@ -128,7 +128,7 @@ fn is_subject_path(parts: &[String]) -> bool {
 }
 
 impl Collector {
-    /// L'expression lit-elle le chemin de la requête?
+    /// Does the expression read the request's path?
     fn is_path_subject(&self, expr: &Expression<'_>) -> bool {
         if let Some(parts) = dotted(expr) {
             if is_subject_path(&parts) {
@@ -137,7 +137,7 @@ impl Collector {
             if let [name] = parts.as_slice() {
                 return self.path_aliases.contains(name);
             }
-            // `url.pathname` d'une adresse construite sur le chemin de la requête.
+            // `url.pathname` of an address built on the request's path.
             if let (Some(member), Some("pathname")) =
                 (as_member(expr), parts.last().map(String::as_str))
             {
@@ -150,7 +150,7 @@ impl Collector {
         })
     }
 
-    /// `new URL(req.url, base)`, `url.parse(req.url)` ou une variable qui en porte un.
+    /// `new URL(req.url, base)`, `url.parse(req.url)` or a variable that holds one.
     fn is_url_object(&self, expr: &Expression<'_>) -> bool {
         let inner = expr.get_inner_expression();
         if let Some(name) = ident(inner) {

@@ -1,12 +1,12 @@
-//! Les objets suivis qui passent d'un fichier à l'autre, de bout en bout: un programme
-//! commander exporté ou passé en paramètre, un environnement exporté, une commande construite
-//! dans un fichier et attachée ailleurs, un client d'un autre paquet qui ressemble à une route.
+//! The tracked objects that pass from one file to another, end to end: a commander program
+//! exported or passed as a parameter, an exported environment, a command built in one file and
+//! attached elsewhere, a client of another package that looks like a route.
 
 use std::path::PathBuf;
 
 use rust_anything::obligations::{self, Completeness, Family, Ledger};
 
-/// Un dépôt jetable contenant `files`, supprimé à la fin du test.
+/// A throwaway repository containing `files`, removed at the end of the test.
 struct Repo(PathBuf);
 
 impl Repo {
@@ -55,7 +55,7 @@ fn completeness(ledger: &Ledger, family: Family) -> Completeness {
         .completeness
 }
 
-/// Les fichiers des sites non énumérés d'une famille.
+/// The files of the unenumerated sites of a family.
 fn site_files(ledger: &Ledger, family: Family) -> Vec<String> {
     let mut out: Vec<String> = ledger
         .unresolved
@@ -259,9 +259,8 @@ fn a_client_from_another_package_is_never_a_route() {
     let ledger = repo.ledger();
     assert!(ids(&ledger, Family::Route).is_empty());
     assert_eq!(site_files(&ledger, Family::Route), ["src/client.js"]);
-    // Le chemin calculé (`"/users/" + id`) peut être une route: il reste un site, comme les
-    // deux chemins littéraux. Le quatrième est le paquet `memjs` lui-même, que le détecteur ne
-    // sait pas classer.
+    // The computed path (`"/users/" + id`) may be a route: it stays a site, like the two literal
+    // paths. The fourth is the `memjs` package itself, which the detector cannot classify.
     let reasons = reasons(&ledger, Family::Route);
     assert_eq!(reasons.len(), 4, "{reasons:#?}");
     assert!(

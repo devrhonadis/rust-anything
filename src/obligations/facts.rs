@@ -1,11 +1,11 @@
-//! Ce que la lecture d'un fichier source rend au registre, quel que soit le langage.
+//! What reading a source file gives the registry, whatever the language.
 
-/// Un nom exporté par un fichier.
+/// A name exported by a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Named {
     pub name: String,
     pub line: u32,
-    /// Le genre de chose exportée: `value`, `enum`, `re-export`, `static method`...
+    /// The kind of thing exported: `value`, `enum`, `re-export`, `static method`...
     pub detail: Option<String>,
 }
 
@@ -19,13 +19,13 @@ impl Named {
     }
 }
 
-/// Une instruction qui lève une erreur, avec la fonction qui la contient.
+/// A statement that raises an error, with the function that contains it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Raise {
-    /// La fonction nommée la plus proche (`Classe.méthode`), ou `(module)` au niveau du fichier.
+    /// The nearest named function (`Class.method`), or `(module)` at file level.
     pub owner: String,
     pub line: u32,
-    /// Le texte exact de l'instruction, espaces réduits à un seul.
+    /// The exact text of the statement, whitespace collapsed to one space.
     pub statement: String,
 }
 
@@ -33,35 +33,35 @@ pub(super) struct Raise {
 pub(super) struct FileFacts {
     pub parse_errors: usize,
     pub named: Vec<Named>,
-    /// Ce qui est exporté sans pouvoir être nommé: (ligne, raison).
+    /// What is exported without being nameable: (line, reason).
     pub unresolved: Vec<(u32, String)>,
-    /// Ré-exports relatifs sans renommage: le registre vérifie que la cible est inventoriée.
+    /// Relative re-exports without a rename: the registry checks that the target is inventoried.
     pub relative_reexports: Vec<(u32, String)>,
-    /// Ce que le fichier cache à toutes les familles sans le nommer: un imbriquement trop profond,
-    /// un import relatif dont le spécificateur n'est pas un littéral: (ligne, raison).
+    /// What the file hides from every family without naming it: nesting that is too deep, a
+    /// relative import whose specifier is not a literal: (line, reason).
     pub unreadable: Vec<(u32, String)>,
-    /// Les sites de levée d'erreur de tout le fichier; vide pour les langages sans lecture AST.
+    /// The error-raising sites of the whole file; empty for languages without AST reading.
     pub raises: Vec<Raise>,
 }
 
-/// Profondeur au-delà de laquelle un arbre n'est plus lu: le nœud devient un site non énuméré.
+/// Depth beyond which a tree is no longer read: the node becomes an unenumerated site.
 pub(super) const MAX_DEPTH: usize = 256;
 
-/// La pile réservée à la lecture d'un fichier: le parseur et les visites descendent une chaîne de
-/// `a.b.c` ou de `f().g()` un niveau par appel, et un niveau tient au plus quelques centaines
-/// d'octets pour un octet de source. On la proportionne donc à la taille du fichier.
+/// The stack reserved for reading a file: the parser and the visits go down a chain of `a.b.c` or
+/// `f().g()` one level per call, and a level takes at most a few hundred bytes for one byte of
+/// source. So it is proportional to the size of the file.
 const STACK_PER_SOURCE_BYTE: usize = 16384;
 const MIN_STACK: usize = 8 * 1024 * 1024;
 const MAX_STACK: usize = 512 * 1024 * 1024;
 
-/// `work` sur un fil dont la pile est proportionnée à `source`: une chaîne de dizaines de milliers
-/// de maillons ne doit pas faire déborder la pile du fil appelant. Une panique du fil remonte telle
-/// quelle; si le fil ne peut pas être créé, `work` tourne sur le fil courant.
+/// Runs `work` on a thread whose stack is proportional to `source`: a chain of tens of thousands
+/// of links must not overflow the calling thread's stack. A panic of the thread propagates as it
+/// is; if the thread cannot be created, `work` runs on the current thread.
 pub(super) fn on_stack_for<T: Send>(source: &str, work: &(dyn Fn() -> T + Sync)) -> T {
     on_stack_of(source.len(), work)
 }
 
-/// Comme `on_stack_for`, pour un travail qui lit des fichiers dont le plus gros fait `bytes`.
+/// Like `on_stack_for`, for work that reads files of which the biggest is `bytes` long.
 pub(super) fn on_stack_of<T: Send>(bytes: usize, work: &(dyn Fn() -> T + Sync)) -> T {
     let stack = bytes
         .saturating_mul(STACK_PER_SOURCE_BYTE)
@@ -79,13 +79,13 @@ pub(super) fn on_stack_of<T: Send>(bytes: usize, work: &(dyn Fn() -> T + Sync)) 
     })
 }
 
-/// Espaces (retours à la ligne compris) réduits à un seul.
+/// Whitespace (newlines included) collapsed to one space.
 pub(super) fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Un seul `Named` par nom: la dernière affectation l'emporte (un export CommonJS réaffecté), à la
-/// place qu'occupait sa première apparition.
+/// One `Named` per name: the last assignment wins (a reassigned CommonJS export), at the place
+/// its first appearance held.
 pub(super) fn dedupe_last(named: Vec<Named>) -> Vec<Named> {
     let mut out: Vec<Named> = Vec::new();
     for n in named {
@@ -97,7 +97,7 @@ pub(super) fn dedupe_last(named: Vec<Named>) -> Vec<Named> {
     out
 }
 
-/// Numéros de ligne (à partir de 1) des positions d'un texte.
+/// Line numbers (starting at 1) of the positions in a text.
 pub(super) struct Lines(Vec<u32>);
 
 impl Lines {
@@ -118,7 +118,7 @@ impl Lines {
     }
 }
 
-/// Un chemin sans `.` ni `..`, séparateurs `/`; `None` quand il sortirait de la racine.
+/// A path without `.` or `..`, with `/` separators; `None` when it would leave the root.
 pub(super) fn normalize(path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {

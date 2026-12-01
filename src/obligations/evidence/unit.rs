@@ -1,17 +1,17 @@
-//! Les exports et les chemins d'erreur, liés aux cas des crates d'unité.
+//! The exports and the error paths, bound to the cases of the unit crates.
 //!
-//! Le lien passe par le manifeste de la crate, pas par le champ `module` d'un cas (que
-//! l'enregistrement ne garde pas): une crate désigne l'export `nom` du fichier `fichier`, et ses
-//! cas `{"fn": "nom"}` l'appellent. `bridge` refuse qu'un nom soit défini deux fois dans une unité,
-//! donc dans une crate un nom désigne un seul fichier.
+//! The link goes through the crate's manifest, not through the `module` field of a case (which
+//! the recording does not keep): a crate names the export `name` of the file `file`, and its
+//! cases `{"fn": "name"}` call it. `bridge` refuses a name defined twice in a unit, so within a
+//! crate a name designates a single file.
 //!
-//! Un chemin d'erreur n'est lié que par `error-message`: l'instruction doit être de la forme « une
-//! erreur construite avec un littéral simple pour tout argument » (`throw new T('msg')`,
-//! `throw T('msg')`, `raise T("msg")`), et l'échec enregistré doit porter exactement ce message
-//! (égalité, jamais inclusion), avec le même type quand le cas le note (`{"name","message"}` ou
-//! `"Type: message"`). Un message calculé, un gabarit, un échappement, un deuxième argument ou une
-//! instruction tronquée ne se lisent pas: le chemin reste sans cas. Il n'y a pas de règle « le seul
-//! chemin du propriétaire »: un chemin sans message lisible ne se lie jamais seul.
+//! An error path is bound only by `error-message`: the statement must have the form "an error
+//! built with a simple literal as its only argument" (`throw new T('msg')`, `throw T('msg')`,
+//! `raise T("msg")`), and the recorded failure must carry exactly that message (equality, never
+//! inclusion), with the same type when the case notes it (`{"name","message"}` or
+//! `"Type: message"`). A computed message, a template, an escape, a second argument or a
+//! truncated statement cannot be read: the path stays without a case. There is no "the owner's
+//! only path" rule: a path without a readable message is never bound alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,21 +25,21 @@ use crate::ts::exports::{ExportedClass, ExportedFn};
 use super::sources::{UnitCase, UnitCrate};
 use super::{Verdict, cite, file_of};
 
-/// Longueur maximale, en caractères, de l'instruction citée dans un candidat.
+/// Maximum length, in characters, of the statement quoted in a candidate.
 const CANDIDATE_STATEMENT: usize = 80;
 
-/// Ce que l'on lit d'une instruction qui lève.
+/// What is read from a statement that throws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Thrown {
-    /// Une erreur de ce type, construite avec ce littéral pour seul argument.
+    /// An error of this type, built with this literal as its only argument.
     Simple { ty: String, message: String },
-    /// Une forme que la règle ne lit pas, avec pourquoi.
+    /// A form the rule does not read, with the reason.
     Unreadable(&'static str),
 }
 
-/// Lit `throw new T('msg')`, `throw T('msg')` ou `raise T("msg")`, un `;` final permis. Tout le
-/// reste est illisible: un échappement, un gabarit, une f-string, un guillemet non fermé, une
-/// concaténation, un autre argument (Python en ferait `str(e)` d'un tuple), un `from`.
+/// Reads `throw new T('msg')`, `throw T('msg')` or `raise T("msg")`, a final `;` allowed.
+/// Everything else is unreadable: an escape, a template, an f-string, an unclosed quote, a
+/// concatenation, another argument (Python would make `str(e)` of a tuple), a `from`.
 pub(super) fn thrown(statement: &str) -> Thrown {
     let s = statement.trim();
     let Some(rest) = s.strip_prefix("throw").or_else(|| s.strip_prefix("raise")) else {
@@ -94,40 +94,40 @@ pub(super) fn thrown(statement: &str) -> Thrown {
     }
 }
 
-/// Le dernier composant d'un type (`errors.Bad` donne `Bad`): le nom que les cas enregistrent.
+/// The last component of a type (`errors.Bad` gives `Bad`): the name the cases record.
 fn simple_name(ty: &str) -> &str {
     ty.rsplit('.').next().unwrap_or(ty)
 }
 
-/// Une erreur de l'original: la référence du cas qui l'a vue, son type quand le cas le note, et son
-/// message.
+/// An error of the original: the reference of the case that saw it, its type when the case notes
+/// it, and its message.
 struct Failure {
     reference: String,
     ty: Option<String>,
     message: String,
 }
 
-/// Ce que les cas d'un propriétaire ont enregistré comme échecs.
+/// The failures that the cases of an owner recorded.
 #[derive(Default)]
 struct Seen {
     failures: Vec<Failure>,
-    /// Les cas qui ont échoué sans qu'on lise le message (une panique, une forme inconnue).
+    /// The cases that failed without the message being readable (a panic, an unknown shape).
     opaque: BTreeSet<String>,
 }
 
-/// Ce qu'un cas, ou le résultat d'un appel, a enregistré.
+/// What a case, or the result of a call, recorded.
 enum Outcome {
     Passed,
     Failed {
         ty: Option<String>,
         message: String,
     },
-    /// Il a échoué, mais le texte ne se lit pas.
+    /// It failed, but the text cannot be read.
     Opaque,
 }
 
-/// L'issue enregistrée. En Python, `error` est `"Type: message"`; en TypeScript, le message seul
-/// ou `{"name","message"}`; ailleurs, le message et `error_type`.
+/// The recorded outcome. In Python, `error` is `"Type: message"`; in TypeScript, the message
+/// alone or `{"name","message"}`; elsewhere, the message and `error_type`.
 fn outcome(value: &Value, python: bool) -> Outcome {
     if value.get("panic").is_some() {
         return Outcome::Opaque;
@@ -174,9 +174,9 @@ struct Sibling {
 
 pub(super) struct Index<'a> {
     crates: &'a [UnitCrate],
-    /// Les chemins d'erreur du registre par (fichier, propriétaire).
+    /// The error paths of the registry by (file, owner).
     siblings: BTreeMap<(String, String), Vec<Sibling>>,
-    /// Les cas Python enregistrent l'erreur sous la forme `Type: message`.
+    /// Python cases record the error in the form `Type: message`.
     python: bool,
 }
 
@@ -205,7 +205,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// Les crates dont l'unité couvre le fichier.
+    /// The crates whose unit covers the file.
     fn covering<'s>(
         &'s self,
         file: &'s str,
@@ -238,7 +238,7 @@ impl<'a> Index<'a> {
             }
         }
 
-        // Une fonction exportée sous ce nom exact.
+        // A function exported under this exact name.
         let mut bridged: Vec<(&UnitCrate, &ExportedFn)> = Vec::new();
         for c in &covering {
             for f in &c.manifest.exports {
@@ -315,7 +315,7 @@ impl<'a> Index<'a> {
         Verdict::uncovered(note, Some(class_candidate(head, method)))
     }
 
-    /// Un nom sans point qui n'est pas une fonction: une classe.
+    /// A name without a dot that is not a function: a class.
     fn class(&self, o: &Obligation, covering: &[&UnitCrate], file: &str) -> Verdict {
         let classes = classes_of(covering, file, &o.name);
         if classes.is_empty() {
@@ -337,7 +337,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// L'export n'appartient à aucune crate.
+    /// The export belongs to no crate.
     fn nowhere(&self, o: &Obligation) -> Verdict {
         let note = if self.crates.is_empty() {
             "no unit crate under rust/ lists it: bridge the unit and record its cases".to_string()
@@ -414,7 +414,7 @@ impl<'a> Index<'a> {
         uncovered(note)
     }
 
-    /// Les échecs enregistrés du propriétaire, ou pourquoi on ne peut pas les lire.
+    /// The recorded failures of the owner, or why they cannot be read.
     fn failures(&self, o: &Obligation, file: &str, owner: &str) -> Result<Seen, String> {
         let covering: Vec<&UnitCrate> = self.covering(file, o.unit.as_deref()).collect();
         let mut out = Seen::default();
@@ -460,7 +460,7 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Note l'échec d'un cas ou d'un appel dans `seen`, s'il y en a un.
+/// Notes the failure of a case or a call in `seen`, if there is one.
 fn record(seen: &mut Seen, reference: String, value: &Value, python: bool) {
     match outcome(value, python) {
         Outcome::Passed => {}
@@ -475,20 +475,20 @@ fn record(seen: &mut Seen, reference: String, value: &Value, python: bool) {
     }
 }
 
-/// Un autre chemin du même propriétaire pourrait-il avoir produit cet échec?
+/// Could another path of the same owner have produced this failure?
 fn competes(rival: &Sibling, failure: &Failure, literal: &str, want: &str) -> bool {
     match &rival.thrown {
         Thrown::Simple { ty, message } => {
             message == literal && (failure.ty.is_none() || simple_name(ty) == want)
         }
-        // Un message que l'on ne lit pas peut être n'importe lequel: il rivalise quand son texte
-        // écrit contient ce que cette instruction écrit.
+        // A message that is not read could be any message: it competes when its written text
+        // contains what this statement writes.
         Thrown::Unreadable(_) => rival.statement.contains(literal),
     }
 }
 
-/// Les échecs de la méthode `method` de `class` dans un cas de classe: `at` est la crate, la ligne
-/// et le cas; `names` la classe, la méthode et son nom complet.
+/// The failures of the method `method` of `class` in a class case: `at` is the crate, the line
+/// and the case; `names` is the class, the method and its full name.
 fn class_failures(
     at: (&UnitCrate, usize, &Value),
     names: (&str, &str, &str),
@@ -515,8 +515,8 @@ fn class_failures(
     }
 }
 
-/// Les lignes des cas qui appellent la fonction `name`: la règle `unit-fn`, sans registre, pour que
-/// `gate` et les preuves décident « a un cas » par le même code.
+/// The lines of the cases that call the function `name`: the `unit-fn` rule, without a registry,
+/// so that `gate` and the evidence decide "has a case" with the same code.
 pub(crate) fn fn_case_lines(cases: &[UnitCase], name: &str) -> Vec<usize> {
     cases
         .iter()
@@ -525,7 +525,7 @@ pub(crate) fn fn_case_lines(cases: &[UnitCase], name: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Les lignes des cas qui construisent la classe `name`: la règle `unit-class`.
+/// The lines of the cases that construct the class `name`: the `unit-class` rule.
 pub(crate) fn class_case_lines(cases: &[UnitCase], name: &str) -> Vec<usize> {
     cases
         .iter()
@@ -534,9 +534,9 @@ pub(crate) fn class_case_lines(cases: &[UnitCase], name: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Les lignes des cas de `class` qui appellent `method` (ou `entry_name`, son nom complet), avec
-/// des résultats alignés sur les appels, puis celles qui l'appellent sans qu'on sache lequel est
-/// lequel: la règle `unit-method`.
+/// The lines of the cases of `class` that call `method` (or `entry_name`, its full name), with
+/// results lined up with the calls, then those that call it without knowing which result is
+/// which: the `unit-method` rule.
 pub(crate) fn method_case_lines(
     cases: &[UnitCase],
     class: &str,
@@ -558,17 +558,17 @@ pub(crate) fn method_case_lines(
     (lined_up, off)
 }
 
-/// Un export du manifeste qu'aucun cas enregistré n'exerce.
+/// An export of the manifest that no recorded case exercises.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Uncased {
-    /// L'identifiant de l'obligation (`export:<fichier>#<nom>`).
+    /// The id of the obligation (`export:<file>#<name>`).
     pub id: String,
-    /// Le nom de l'export, `Classe.méthode` pour une méthode.
+    /// The name of the export, `Class.method` for a method.
     pub name: String,
 }
 
-/// Les exports de la crate (fonctions, classes et méthodes que le manifeste liste, hors
-/// `js_only`) sans cas dans `cases`, jugés par les mêmes règles que les preuves.
+/// The exports of the crate (functions, classes and methods the manifest lists, apart from
+/// `js_only`) without a case in `cases`, judged by the same rules as the evidence.
 pub(crate) fn exports_without_case(manifest: &Manifest, cases: &[UnitCase]) -> Vec<Uncased> {
     let mut out = Vec::new();
     let mut push = |file: &str, name: &str| {
@@ -602,7 +602,7 @@ pub(crate) fn exports_without_case(manifest: &Manifest, cases: &[UnitCase]) -> V
     out
 }
 
-/// Le cas `key` (`fn` ou `class`) désigne `name` et a un résultat enregistré.
+/// The case `key` (`fn` or `class`) names `name` and has a recorded result.
 fn is_call(value: &Value, key: &str, name: &str) -> bool {
     if value.get(key).and_then(Value::as_str) != Some(name) {
         return false;
@@ -615,7 +615,7 @@ fn is_call(value: &Value, key: &str, name: &str) -> bool {
     value["results"].as_array().is_some_and(|r| !r.is_empty())
 }
 
-/// Le cas de classe appelle la méthode `method` (ou `full`, son nom complet).
+/// The class case calls the method `method` (or `full`, its full name).
 fn calls(value: &Value, method: &str, full: &str) -> bool {
     value["calls"].as_array().is_some_and(|calls| {
         calls.iter().any(|c| {
@@ -626,8 +626,8 @@ fn calls(value: &Value, method: &str, full: &str) -> bool {
     })
 }
 
-/// Les résultats suivent les appels: celui du constructeur, puis un par appel. Sinon (le
-/// constructeur a échoué, les appels n'ont pas eu lieu) on ne sait pas lequel est lequel.
+/// The results follow the calls: the constructor's, then one per call. Otherwise (the
+/// constructor failed, the calls did not happen) it is not known which result is which.
 fn aligned(value: &Value) -> bool {
     match (value["calls"].as_array(), value["results"].as_array()) {
         (Some(calls), Some(results)) => results.len() == calls.len() + 1,
@@ -635,7 +635,7 @@ fn aligned(value: &Value) -> bool {
     }
 }
 
-/// Les classes du fichier que les crates listent sous ce nom.
+/// The classes of the file that the crates list under this name.
 fn classes_of<'a>(
     covering: &[&'a UnitCrate],
     file: &str,
@@ -662,8 +662,8 @@ fn same_file(manifest_file: &str, file: &str) -> bool {
     manifest_file.replace('\\', "/") == file
 }
 
-/// L'unité du manifeste couvre le fichier: c'est le fichier, un dossier qui le contient, ou l'unité
-/// de l'obligation.
+/// The manifest's unit covers the file: it is the file, a folder that contains it, or the unit
+/// of the obligation.
 fn covers(manifest_unit: &str, file: &str, unit: Option<&str>) -> bool {
     let m = manifest_unit.replace('\\', "/");
     if m.is_empty() {
@@ -798,12 +798,12 @@ mod tests {
             outcome(&py, true),
             Outcome::Failed { ty: Some(t), message } if t == "ValueError" && message == "bad: really"
         ));
-        // Une chaîne sans `Type: ` n'est pas lisible en Python.
+        // A string without `Type: ` is not readable in Python.
         assert!(matches!(
             outcome(&json!({"error":"no type here"}), true),
             Outcome::Opaque
         ));
-        // Java et d'autres notent le type à part.
+        // Java and others note the type separately.
         let java = json!({"error":"bad","error_type":"IllegalArgumentException"});
         assert!(matches!(
             outcome(&java, false),
@@ -837,13 +837,13 @@ mod tests {
 
     #[test]
     fn a_call_is_a_case_with_a_result_of_the_right_kind() {
-        // Un cas de fonction sans `ok`, `error` ni `panic` n'a rien enregistré.
+        // A function case without `ok`, `error` or `panic` recorded nothing.
         assert!(!is_call(&json!({"fn":"f","args":[]}), "fn", "f"));
         assert!(is_call(&json!({"fn":"f","ok":null}), "fn", "f"));
         assert!(is_call(&json!({"fn":"f","error":"x"}), "fn", "f"));
         assert!(is_call(&json!({"fn":"f","panic":"x"}), "fn", "f"));
         assert!(!is_call(&json!({"fn":"g","ok":1}), "fn", "f"));
-        // Un cas de classe sans `results`, ou avec des résultats vides, non plus.
+        // Neither does a class case without `results`, or with empty results.
         assert!(!is_call(&json!({"class":"C","calls":[]}), "class", "C"));
         assert!(!is_call(&json!({"class":"C","results":[]}), "class", "C"));
         assert!(is_call(

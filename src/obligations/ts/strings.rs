@@ -1,11 +1,11 @@
-//! Ce que le fichier passe en texte à un interpréteur.
+//! What the file passes as text to an interpreter.
 //!
-//! - Une commande lancée par un shell (`execSync('pg_dump "$DATABASE_URL"')`, `exec`, `spawn`
-//!   avec `shell: true`, execa avec `shell`, `$` de zx et de Bun) lit les variables
-//!   d'environnement qu'elle développe: un nom écrit en clair est une obligation, une commande
-//!   construite à l'exécution un site.
-//! - Du code évalué (`eval`, `new Function`, `vm.runInThisContext`, `new Worker(code, { eval:
-//!   true })`) peut tout lire et tout déclarer: un site dans chaque famille de surface.
+//! - A command launched by a shell (`execSync('pg_dump "$DATABASE_URL"')`, `exec`, `spawn`
+//!   with `shell: true`, execa with `shell`, `$` of zx and Bun) reads the environment
+//!   variables it expands: a name written in clear is an obligation, a command built at
+//!   runtime is a site.
+//! - Evaluated code (`eval`, `new Function`, `vm.runInThisContext`, `new Worker(code, { eval:
+//!   true })`) can read and declare anything: a site in every surface family.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -31,7 +31,7 @@ const INDIRECT: &str =
 const EVALUATED: &str = "code is evaluated from a string, so the environment variables, arguments and routes it reads or declares cannot be listed";
 const SHELL_DETAIL: &str = "expanded by a shell command";
 
-/// Les variables que le shell pose lui-même: pas un réglage venu de l'environnement.
+/// The variables the shell sets itself: not a setting that comes from the environment.
 const SHELL_SET: &[&str] = &[
     "BASH",
     "BASHPID",
@@ -69,7 +69,7 @@ const SHELL_SET: &[&str] = &[
     "UID",
 ];
 
-/// Les fonctions de `vm` qui exécutent du code donné en texte.
+/// The functions of `vm` that run code given as text.
 const VM_RUNNERS: &[&str] = &[
     "runInThisContext",
     "runInNewContext",
@@ -77,19 +77,19 @@ const VM_RUNNERS: &[&str] = &[
     "compileFunction",
 ];
 
-/// Les classes de `vm` construites sur du code en texte.
+/// The classes of `vm` built on code given as text.
 const VM_CLASSES: &[&str] = &["Script", "SourceTextModule"];
 
-/// Comment une fonction lance sa commande.
+/// How a function launches its command.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Launcher {
-    /// Toujours par un shell: `exec`, `execSync`, `exec` de shelljs.
+    /// Always through a shell: `exec`, `execSync`, `exec` of shelljs.
     Shell,
-    /// Par un shell seulement avec l'option `shell`: `spawn`, `execFile`, execa, cross-spawn.
+    /// Through a shell only with the `shell` option: `spawn`, `execFile`, execa, cross-spawn.
     ShellOption,
 }
 
-/// Les noms d'un texte de shell: les variables développées, et s'il en développe une par
+/// The names in a shell text: the variables expanded, and whether it expands one by
 /// indirection.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct ShellVars {
@@ -97,7 +97,7 @@ pub(super) struct ShellVars {
     pub indirect: bool,
 }
 
-/// Un nom de variable de shell commence à `chars[start]`: sa longueur.
+/// A shell variable name starts at `chars[start]`: its length.
 fn name_len(chars: &[char], start: usize) -> usize {
     let mut end = start;
     while end < chars.len()
@@ -109,7 +109,7 @@ fn name_len(chars: &[char], start: usize) -> usize {
     end - start
 }
 
-/// `NOM=valeur` en tête de mot (`X=1; ...`, `export X=1`, `X+=1`).
+/// `NAME=value` at the head of a word (`X=1; ...`, `export X=1`, `X+=1`).
 static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|[\s;&|(`{])([A-Za-z_][A-Za-z0-9_]*)\+?=").expect("valid regex")
 });
@@ -120,8 +120,8 @@ static FOR_LOOP: LazyLock<Regex> =
 static READ: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bread\b([^;&|\n]*)").expect("valid regex"));
 
-/// Les noms affectés dans la commande elle-même (`X=1; echo $X`, `for f in ...`, `read a b`):
-/// ce ne sont pas des lectures de l'environnement.
+/// The names assigned in the command itself (`X=1; echo $X`, `for f in ...`, `read a b`):
+/// they are not reads of the environment.
 fn assigned_names(command: &str) -> Vec<String> {
     let mut names: Vec<String> = ASSIGNED
         .captures_iter(command)
@@ -135,7 +135,7 @@ fn assigned_names(command: &str) -> Vec<String> {
             if skip_next {
                 skip_next = false;
             } else if let Some(option) = token.strip_prefix('-') {
-                // Les options de `read` qui prennent une valeur.
+                // The options of `read` that take a value.
                 skip_next = option
                     .chars()
                     .last()
@@ -154,10 +154,10 @@ fn assigned_names(command: &str) -> Vec<String> {
     names
 }
 
-/// Les variables qu'un texte de shell POSIX développe: `$NOM`, `${NOM}`, `${NOM:-défaut}`,
-/// `${#NOM}`, hors apostrophes et hors `\$`. Les paramètres spéciaux (`$1`, `$?`, `$$`, `$@`),
-/// la substitution `$(...)` elle-même et les noms affectés dans la commande ne sont pas des
-/// variables d'environnement.
+/// The variables a POSIX shell text expands: `$NAME`, `${NAME}`, `${NAME:-default}`,
+/// `${#NAME}`, outside single quotes and outside `\$`. The special parameters (`$1`, `$?`,
+/// `$$`, `$@`), the `$(...)` substitution itself and the names assigned in the command are not
+/// environment variables.
 pub(super) fn shell_vars(command: &str) -> ShellVars {
     let chars: Vec<char> = command.chars().collect();
     let assigned = assigned_names(command);
@@ -199,12 +199,12 @@ pub(super) fn shell_vars(command: &str) -> ShellVars {
                         let mut j = i + 2;
                         let mut indirect = false;
                         match chars.get(j) {
-                            // `${!nom}`: la variable lue est nommée par une autre.
+                            // `${!name}`: the variable read is named by another one.
                             Some('!') => {
                                 indirect = true;
                                 j += 1;
                             }
-                            // `${#nom}` est la longueur de `nom`; `${#}` le nombre d'arguments.
+                            // `${#name}` is the length of `name`; `${#}` the number of arguments.
                             Some('#') if chars.get(j + 1) != Some(&'}') => j += 1,
                             _ => {}
                         }
@@ -216,12 +216,12 @@ pub(super) fn shell_vars(command: &str) -> ShellVars {
                         }
                         i = j + len;
                     }
-                    // `$'...'`: une chaîne à la C, sans développement.
+                    // `$'...'`: a C-style string, without expansion.
                     Some('\'') if !double => {
                         single = true;
                         i += 2;
                     }
-                    // `$NOM`; `$1`, `$?`, `$$`, `$(` ne sont pas des noms.
+                    // `$NAME`; `$1`, `$?`, `$$`, `$(` are not names.
                     Some(_) => {
                         let len = name_len(&chars, i + 1);
                         if len > 0 {
@@ -238,8 +238,8 @@ pub(super) fn shell_vars(command: &str) -> ShellVars {
     out
 }
 
-/// Le texte d'une commande et s'il dépend de valeurs calculées. Les parties calculées sont
-/// remplacées par un caractère de contrôle, qui n'est ni un nom ni une apostrophe.
+/// The text of a command and whether it depends on computed values. The computed parts are
+/// replaced by a control character, which is neither a name nor a quote.
 fn command_text(c: &Collector, expr: &Expression<'_>, depth: usize) -> (String, bool) {
     const HOLE: &str = "\u{1}";
     if depth > MAX_DEPTH {
@@ -265,7 +265,7 @@ fn command_text(c: &Collector, expr: &Expression<'_>, depth: usize) -> (String, 
     }
 }
 
-/// Les parties écrites d'un gabarit, ses expressions remplacées par un trou.
+/// The written parts of a template, its expressions replaced by a hole.
 fn template_text(t: &TemplateLiteral<'_>) -> String {
     t.quasis
         .iter()
@@ -274,8 +274,8 @@ fn template_text(t: &TemplateLiteral<'_>) -> String {
         .join("\u{1}")
 }
 
-/// Ce que l'option `shell` d'un lanceur dit: `Some(true)` un shell, `Some(false)` aucun,
-/// `None` on ne sait pas (options en variable, étalées, valeur calculée).
+/// What a launcher's `shell` option says: `Some(true)` a shell, `Some(false)` none, `None`
+/// unknown (options in a variable, spread, computed value).
 fn shell_option(arguments: &[Argument<'_>]) -> Option<bool> {
     let rest = arguments.get(1..).unwrap_or_default();
     let Some(options) = rest
@@ -283,7 +283,7 @@ fn shell_option(arguments: &[Argument<'_>]) -> Option<bool> {
         .rev()
         .find_map(|a| a.as_expression().and_then(object_of))
     else {
-        // Pas d'objet d'options écrit: un argument calculé autre qu'une liste peut en être un.
+        // No options object written: a computed argument other than a list can be one.
         let unknown = rest.iter().any(|a| match a.as_expression() {
             Some(e) => !matches!(
                 e.get_inner_expression(),
@@ -311,7 +311,7 @@ pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
         c: collector,
         aliases: HashMap::new(),
     };
-    // Un alias d'un alias peut être déclaré avant lui: on relit jusqu'à ce que rien ne change.
+    // An alias of an alias can be declared before it: read again until nothing changes.
     for _ in 0..4 {
         let before = aliases.aliases.len();
         aliases.visit_program(program);
@@ -327,7 +327,7 @@ pub(super) fn find(collector: &mut Collector, program: &Program<'_>) {
     finder.visit_program(program);
 }
 
-/// `const run = promisify(exec)`, `const sh = execSync`: d'autres noms pour un lanceur.
+/// `const run = promisify(exec)`, `const sh = execSync`: other names for a launcher.
 struct AliasReader<'c> {
     c: &'c Collector,
     aliases: HashMap<String, Launcher>,
@@ -354,7 +354,7 @@ impl<'a> Visit<'a> for AliasReader<'_> {
     }
 }
 
-/// `promisify(f)` ou `util.promisify(f)`.
+/// `promisify(f)` or `util.promisify(f)`.
 fn is_promisify(c: &Collector, call: &CallExpression<'_>) -> bool {
     match method(call).as_deref() {
         Some("promisify") => call
@@ -367,7 +367,7 @@ fn is_promisify(c: &Collector, call: &CallExpression<'_>) -> bool {
     }
 }
 
-/// La façon dont la fonction appelée lance sa commande, si c'est un lanceur connu.
+/// How the called function launches its command, if it is a known launcher.
 fn launcher(
     c: &Collector,
     aliases: &HashMap<String, Launcher>,
@@ -391,7 +391,7 @@ fn launcher(
         .into_iter()
         .find(|package| c.is_module(object, package))
         .and_then(|package| by_name(package, Some(name.as_str())))
-        // `execa.sync(...)` d'un `execa` importé par défaut (execa 5).
+        // `execa.sync(...)` of an `execa` imported as default (execa 5).
         .or_else(|| {
             let root = ident(object)?;
             let (package, imported) = c.imports.local(root)?;
@@ -403,7 +403,7 @@ fn launcher(
         })
 }
 
-/// Un lanceur par son paquet et le nom importé (`None`: export par défaut).
+/// A launcher by its package and the imported name (`None`: default export).
 fn by_name(package: &str, imported: Option<&str>) -> Option<Launcher> {
     match (package, imported) {
         ("child_process", Some("exec" | "execSync")) | ("shelljs", Some("exec")) => {
@@ -429,7 +429,7 @@ struct Finder<'c> {
 }
 
 impl Finder<'_> {
-    /// Les noms d'une commande lancée par un shell; un site si elle est construite.
+    /// The names of a command launched by a shell; a site if it is built at runtime.
     fn shell_command(&mut self, text: &str, computed: bool, span: Span) {
         let vars = shell_vars(text);
         for name in vars.names {
@@ -463,7 +463,7 @@ impl Finder<'_> {
         if shell == Some(false) {
             return;
         }
-        // La commande, puis la liste d'arguments que le shell reçoit jointe à elle.
+        // The command, then the argument list the shell receives joined to it.
         let (mut command, mut computed) = match first.as_expression() {
             Some(e) => command_text(self.c, e, 0),
             None => ("\u{1}".to_string(), true),
@@ -485,7 +485,7 @@ impl Finder<'_> {
             }
         }
         if shell.is_none() {
-            // Peut-être un shell: un site si la commande écrite nomme des variables.
+            // Maybe a shell: a site if the written command names variables.
             let vars = shell_vars(&command);
             if !vars.names.is_empty() || vars.indirect {
                 self.c.unresolved(Family::Env, it.span, MAYBE_SHELL);
@@ -495,8 +495,8 @@ impl Finder<'_> {
         self.shell_command(&command, computed, it.span);
     }
 
-    /// `$\`...\`` de zx ou de Bun: un shell dont les valeurs insérées sont échappées, donc seules
-    /// les parties écrites développent des variables.
+    /// `$\`...\`` of zx or Bun: a shell whose inserted values are escaped, so only the written
+    /// parts expand variables.
     fn tagged(&mut self, it: &TaggedTemplateExpression<'_>) {
         if self.is_shell_tag(&it.tag) {
             self.shell_command(&template_text(&it.quasi), false, it.span);
@@ -512,17 +512,17 @@ impl Finder<'_> {
             return match self.c.imports.local(name) {
                 Some(("zx" | "bun", _)) => true,
                 Some(_) => false,
-                // Le `$` global de `zx/globals` (ou d'un script lancé par zx).
+                // The global `$` of `zx/globals` (or of a script launched by zx).
                 None => !self.c.bindings.is_bound(name) && self.c.imports.has(&["zx"]),
             };
         }
-        // `Bun.$`, `$.sync` de zx.
+        // `Bun.$`, `$.sync` of zx.
         if let Some(member) = as_member(tag) {
             return (ident(member.object()) == Some("Bun")
                 && member_name(member).as_deref() == Some("$"))
                 || self.is_shell_tag(member.object());
         }
-        // `$({ cwd })` de zx; `$({ shell: true })` d'execa.
+        // `$({ cwd })` of zx; `$({ shell: true })` of execa.
         as_call(tag).is_some_and(|call| {
             if self.is_shell_tag(&call.callee) {
                 return true;
@@ -537,7 +537,7 @@ impl Finder<'_> {
     /// `eval(...)`, `Function(...)`, `vm.runInThisContext(...)`.
     fn evaluated_call(&mut self, it: &CallExpression<'_>) {
         let mut callee = it.callee.get_inner_expression();
-        // `(0, eval)(code)`: un appel indirect, tout aussi évalué.
+        // `(0, eval)(code)`: an indirect call, evaluated just the same.
         if let Expression::SequenceExpression(sequence) = callee
             && let Some(last) = sequence.expressions.last()
         {
@@ -610,7 +610,7 @@ fn last_name_is(expr: &Expression<'_>, name: &str) -> bool {
     }
 }
 
-/// L'option `shell` de l'objet à l'indice `index`.
+/// The `shell` option of the object at index `index`.
 fn shell_option_at(arguments: &[Argument<'_>], index: usize) -> Option<bool> {
     let options = arguments.get(index)?.as_expression().and_then(object_of)?;
     match prop(options, "shell")?.get_inner_expression() {

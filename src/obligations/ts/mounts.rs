@@ -1,13 +1,13 @@
-//! Les préfixes de montage lus dans le même fichier: `app.use("/api", router)` d'express,
-//! `new Router({ prefix })` et `router.use("/x", r.routes())` de koa-router, `register(plugin,
-//! { prefix })` de fastify, `basePath` et `route("/x", sub)` de hono.
+//! The mount prefixes read in the same file: express's `app.use("/api", router)`, koa-router's
+//! `new Router({ prefix })` and `router.use("/x", r.routes())`, fastify's `register(plugin,
+//! { prefix })`, hono's `basePath` and `route("/x", sub)`.
 //!
-//! Les routes ne sont listées qu'une fois tout le fichier lu: l'ordre des instructions ne compte
-//! pas. Une route posée sur un objet créé ici (une application, un routeur, un greffon écrit sur
-//! place) remonte ses montages jusqu'à une application et prend le chemin composé selon la règle
-//! de son framework. Un montage qu'on ne sait pas suivre (préfixe calculé, parent inconnu,
-//! enfant venu d'ailleurs, chemin qu'on ne sait pas composer) garde son site, et la route garde
-//! son chemin relatif, marqué comme tel.
+//! Routes are listed only once the whole file is read: the order of statements does not matter.
+//! A route set on an object created here (an application, a router, a plugin written in place)
+//! climbs its mounts up to an application and takes the path composed by the rule of its
+//! framework. A mount that cannot be followed (computed prefix, unknown parent, child that comes
+//! from elsewhere, path that cannot be composed) keeps its site, and the route keeps its
+//! relative path, marked as such.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -17,21 +17,21 @@ use super::{Collector, MAX_DEPTH};
 use crate::obligations::Family;
 use crate::obligations::surface::Found;
 
-/// Le détail d'une route dont le chemin est relatif à un préfixe qu'on n'a pas lu.
+/// The detail of a route whose path is relative to a prefix that was not read.
 pub(super) const RELATIVE: &str = "relative to a mount prefix that was not read";
-/// Le détail d'une route posée sur un objet dont on ne connaît pas l'origine.
+/// The detail of a route set on an object whose origin is not known.
 pub(super) const UNKNOWN_RECEIVER: &str = "receiver of unknown origin";
 
-/// Au-delà de cette profondeur de montages, le chemin reste relatif.
+/// Beyond this depth of mounts, the path stays relative.
 const MAX_MOUNTS: usize = 64;
 
-/// La clé d'une expression: son début et sa fin, pour que `new Hono()` et
-/// `new Hono().basePath("/api")`, qui commencent au même endroit, restent distincts.
+/// The key of an expression: its start and its end, so that `new Hono()` and
+/// `new Hono().basePath("/api")`, which start at the same place, stay distinct.
 pub(super) fn key(span: Span) -> u64 {
     (u64::from(span.start) << 32) | u64::from(span.end)
 }
 
-/// Le framework d'un objet créé ici, qui fixe la façon de joindre un préfixe et un chemin.
+/// The framework of an object created here, which sets how a prefix and a path are joined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kit {
     Express,
@@ -40,20 +40,20 @@ pub(super) enum Kit {
     Hono,
 }
 
-/// Une application est une racine: non montée, ses chemins sont absolus. Un routeur non monté
-/// ici l'est peut-être ailleurs.
+/// An application is a root: not mounted, its paths are absolute. A router not mounted here may
+/// be mounted elsewhere.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
     App,
     Router,
 }
 
-/// Le préfixe propre d'un objet (`new Router({ prefix })`, `basePath("/api")`).
+/// The own prefix of an object (`new Router({ prefix })`, `basePath("/api")`).
 #[derive(Clone)]
 pub(super) enum Own {
     None,
     Prefix(String),
-    /// Un préfixe qu'on ne lit pas (calculé, options étalées).
+    /// A prefix that is not read (computed, spread options).
     Unread,
 }
 
@@ -63,49 +63,49 @@ pub(super) struct Node {
     pub own: Own,
 }
 
-/// Ce qu'une expression désigne pour les montages, jugé une fois le fichier lu.
+/// What an expression stands for in the mounts, judged once the file is read.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Foot {
-    /// L'expression de cette clé (`key`): un objet créé ici s'il y en a un.
+    /// The expression of this key (`key`): an object created here if there is one.
     Expr(u64),
-    /// Un nom, lu à cette position.
+    /// A name, read at this position.
     Name(String, u32),
-    /// Prouvé hors routeur: une fonction, un middleware d'un paquet.
+    /// Proven not to be a router: a function, a middleware from a package.
     NotRouter,
     Unknown,
 }
 
 pub(super) struct Mount {
-    /// Ce qui est monté (les arguments après le préfixe).
+    /// What is mounted (the arguments after the prefix).
     pub children: Vec<Foot>,
-    /// L'objet sur lequel on monte.
+    /// The object it is mounted on.
     pub parent: Foot,
-    /// Les préfixes littéraux (`""` sans préfixe); `None` s'il est calculé.
+    /// The literal prefixes (`""` without a prefix); `None` if it is computed.
     pub prefixes: Option<Vec<String>>,
-    /// La règle de jonction; `None`: celle du parent.
+    /// The join rule; `None`: the parent's.
     pub join: Option<Kit>,
-    /// Le site que le montage laisse s'il n'est pas résolu: (ligne, raison).
+    /// The site the mount leaves if it is not resolved: (line, reason).
     pub site: Option<(u32, String)>,
-    /// Le site reste quoi qu'il arrive (préfixe propre illisible).
+    /// The site stays whatever happens (own prefix unreadable).
     pub forced: bool,
 }
 
-/// Une route lue, listée à la fin.
+/// A route that was read, listed at the end.
 pub(super) struct Pending {
     pub verb: String,
     pub path: String,
     pub line: u32,
     pub handler: Option<String>,
     pub foot: Foot,
-    /// L'objet de l'appel est d'origine inconnue.
+    /// The object of the call is of unknown origin.
     pub unknown: bool,
 }
 
-/// Un greffon fastify écrit sur place: son paramètre désigne l'instance du greffon dans le
-/// corps de la fonction.
+/// A fastify plugin written in place: its parameter stands for the plugin instance in the
+/// body of the function.
 pub(super) struct Plugin {
     pub param: String,
-    /// La clé du greffon parmi les objets créés ici.
+    /// The key of the plugin among the objects created here.
     pub node: u64,
     pub start: u32,
     pub end: u32,
@@ -114,25 +114,25 @@ pub(super) struct Plugin {
 #[derive(Default)]
 pub(super) struct Mounts {
     pub nodes: HashMap<u64, Node>,
-    /// `const x = <expr>` et `x = <expr>`: les noms et ce qu'ils reçoivent.
+    /// `const x = <expr>` and `x = <expr>`: the names and what they receive.
     pub vars: Vec<(String, Foot)>,
     pub mounts: Vec<Mount>,
     pub routes: Vec<Pending>,
     pub plugins: Vec<Plugin>,
-    /// L'objet de l'appel de routage en cours de lecture, et s'il est d'origine inconnue.
+    /// The object of the routing call being read, and whether it is of unknown origin.
     pub current: Option<(Foot, bool)>,
-    /// `router.prefix(x)` de koa-router: (routeur, préfixe littéral, ligne).
+    /// koa-router's `router.prefix(x)`: (router, literal prefix, line).
     pub prefix_calls: Vec<(Foot, Option<String>, u32)>,
 }
 
-/// Joint un préfixe littéral et un chemin selon la règle du framework; `None` si on ne sait pas
-/// composer (un chemin `*` sous express, koa-router ou fastify).
+/// Joins a literal prefix and a path by the framework's rule; `None` if it cannot be composed
+/// (a `*` path under express, koa-router or fastify).
 fn join(kit: Kit, prefix: &str, path: &str) -> Option<String> {
     if prefix.is_empty() {
         return Some(path.to_string());
     }
     match kit {
-        // `router` de pillarjs retire le préfixe (sans sa barre finale) de l'URL.
+        // pillarjs's `router` strips the prefix (without its trailing slash) from the URL.
         Kit::Express => {
             if path.starts_with('*') {
                 return None;
@@ -146,7 +146,7 @@ fn join(kit: Kit, prefix: &str, path: &str) -> Option<String> {
                 format!("{base}{path}")
             })
         }
-        // `Layer#setPrefix` de @koa/router: `/` seul devient le préfixe, sinon concaténation.
+        // `Layer#setPrefix` of @koa/router: `/` alone becomes the prefix, otherwise concatenation.
         Kit::Koa => {
             if path.starts_with('*') {
                 return None;
@@ -167,7 +167,7 @@ fn join(kit: Kit, prefix: &str, path: &str) -> Option<String> {
     }
 }
 
-/// `mergePath` de hono (`src/utils/url.ts`).
+/// hono's `mergePath` (`src/utils/url.ts`).
 fn merge_path(base: &str, sub: &str) -> String {
     let lead = if base.starts_with('/') { "" } else { "/" };
     let tail = if sub == "/" {
@@ -179,13 +179,13 @@ fn merge_path(base: &str, sub: &str) -> String {
     format!("{lead}{base}{tail}")
 }
 
-/// Le chemin qu'une route `path` reçoit sous les préfixes de greffons `prefixes`, du plus
-/// extérieur au plus intérieur. fastify compose d'abord les préfixes (`buildRoutePrefix`,
-/// `lib/plugin-override.js`): un préfixe vide ne change rien, une seule barre à la jonction, et
-/// un préfixe sans barre initiale en reçoit une (`prefix: 'v1'` sert `/v1/b`). La route se joint
-/// ensuite une seule fois (`lib/route.js`): `/` seul devient le préfixe, une seule barre à la
-/// jonction. Joindre niveau par niveau perdrait la barre finale de `/v1` + `/` + `/`, que fastify
-/// sert sous `/v1/`.
+/// The path a route `path` gets under the plugin prefixes `prefixes`, from the outermost to the
+/// innermost. fastify composes the prefixes first (`buildRoutePrefix`,
+/// `lib/plugin-override.js`): an empty prefix changes nothing, one slash at the join, and a
+/// prefix without a leading slash gets one (`prefix: 'v1'` serves `/v1/b`). The route is then
+/// joined once (`lib/route.js`): `/` alone becomes the prefix, one slash at the join. Joining
+/// level by level would lose the trailing slash of `/v1` + `/` + `/`, which fastify serves
+/// under `/v1/`.
 fn fastify_path<'a>(prefixes: impl Iterator<Item = &'a str>, path: &str) -> String {
     let mut prefix = String::new();
     for plugin in prefixes {
@@ -207,13 +207,13 @@ fn fastify_path<'a>(prefixes: impl Iterator<Item = &'a str>, path: &str) -> Stri
     }
 }
 
-/// Un chemin en cours de composition, de la route vers l'application.
+/// A path being composed, from the route toward the application.
 #[derive(Clone)]
 struct Trail {
-    /// Le chemin, déjà composé pour les frameworks qui joignent niveau par niveau.
+    /// The path, already composed for the frameworks that join level by level.
     path: String,
-    /// fastify: les préfixes non vides des greffons traversés, du plus intérieur au plus
-    /// extérieur. Ils ne se joignent au chemin qu'une fois tous lus (`fastify_path`).
+    /// fastify: the non-empty prefixes of the plugins crossed, from the innermost to the
+    /// outermost. They are joined to the path only once all are read (`fastify_path`).
     plugins: Vec<String>,
 }
 
@@ -225,7 +225,7 @@ impl Trail {
         }
     }
 
-    /// Le chemin tel qu'on le connaît à ce niveau.
+    /// The path as it is known at this level.
     fn render(&self) -> String {
         if self.plugins.is_empty() {
             self.path.clone()
@@ -234,7 +234,7 @@ impl Trail {
         }
     }
 
-    /// Le même chemin, monté sous `prefix`; `None` si on ne sait pas composer.
+    /// The same path, mounted under `prefix`; `None` if it cannot be composed.
     fn under(&self, kit: Kit, prefix: &str) -> Option<Self> {
         if kit != Kit::Fastify {
             return join(kit, prefix, &self.render()).map(Self::new);
@@ -245,8 +245,8 @@ impl Trail {
         if self.path.starts_with('*') {
             return None;
         }
-        // Un préfixe qui finit par `/` au-dessus d'un préfixe sans barre initiale: fastify 4
-        // sert `/v1//x`, fastify 5 `/v1/x`. On ne tranche pas entre les deux.
+        // A prefix that ends with `/` above a prefix without a leading slash: fastify 4 serves
+        // `/v1//x`, fastify 5 `/v1/x`. The code does not choose between them: no path is composed.
         if prefix.ends_with('/') && self.plugins.last().is_some_and(|p| !p.starts_with('/')) {
             return None;
         }
@@ -260,7 +260,7 @@ impl Trail {
 }
 
 impl Collector {
-    /// L'objet créé ici que `foot` désigne.
+    /// The object created here that `foot` stands for.
     fn mount_node(&self, foot: &Foot, depth: usize) -> Option<u64> {
         if depth > MAX_DEPTH {
             return None;
@@ -268,7 +268,7 @@ impl Collector {
         match foot {
             Foot::Expr(start) => self.mounts.nodes.contains_key(start).then_some(*start),
             Foot::Name(name, at) => {
-                // Le paramètre d'un greffon écrit sur place, le plus interne.
+                // The parameter of a plugin written in place, the innermost one.
                 let plugins: Vec<&Plugin> = self
                     .mounts
                     .plugins
@@ -280,7 +280,8 @@ impl Collector {
                     .filter(|p| p.start <= *at && *at < p.end)
                     .min_by_key(|p| p.end - p.start)
                 {
-                    // Un autre lien du même nom peut le masquer: sans portées, on ne suit pas.
+                    // Another binding of the same name may shadow it: without scopes, it is not
+                    // followed.
                     let others = self.bindings.count(name) as usize > plugins.len();
                     return (!others).then_some(plugin.node);
                 }
@@ -297,9 +298,9 @@ impl Collector {
         }
     }
 
-    /// Les chemins sous lesquels une route posée sur `node` est servie: (chemin, relatif).
-    /// `broken`: les montages par lesquels un chemin n'a pas pu être composé. `cycle`: les
-    /// montages tournent en rond (ou vont trop loin), aucun chemin composé n'est sûr.
+    /// The paths under which a route set on `node` is served: (path, relative).
+    /// `broken`: the mounts through which a path could not be composed. `cycle`: the mounts
+    /// go in a circle (or go too deep), no composed path is safe.
     fn expand(
         &self,
         node: u64,
@@ -378,7 +379,7 @@ impl Collector {
         visited.pop();
     }
 
-    /// Le montage est-il entièrement suivi (préfixes littéraux, parent et enfants créés ici)?
+    /// Is the mount fully followed (literal prefixes, parent and children created here)?
     fn mount_resolved(&self, mount: &Mount) -> bool {
         let Some(parent) = self.mount_node(&mount.parent, 0) else {
             return false;
@@ -401,9 +402,9 @@ impl Collector {
         !mount.forced && mount.prefixes.is_some() && routers > 0
     }
 
-    /// `router.prefix("/api")` de koa-router: un seul appel littéral sur un routeur créé ici sans
-    /// préfixe devient son préfixe propre (sans barre finale, comme `Router#prefix`). Tout autre
-    /// cas rend le préfixe du routeur illisible et laisse un site.
+    /// koa-router's `router.prefix("/api")`: a single literal call on a router created here
+    /// without a prefix becomes its own prefix (without a trailing slash, as `Router#prefix`).
+    /// Any other case makes the router's prefix unreadable and leaves a site.
     fn apply_prefix_calls(&mut self) {
         let calls = std::mem::take(&mut self.mounts.prefix_calls);
         let targets: Vec<Option<u64>> = calls
@@ -435,8 +436,8 @@ impl Collector {
         }
     }
 
-    /// Liste les routes lues, avec leurs chemins composés, et les sites des montages qu'on n'a
-    /// pas suivis.
+    /// Lists the routes that were read, with their composed paths, and the sites of the mounts
+    /// that were not followed.
     pub(super) fn emit_routes(&mut self) {
         self.apply_prefix_calls();
         let routes = std::mem::take(&mut self.mounts.routes);
@@ -458,11 +459,11 @@ impl Collector {
                         &mut cycle,
                     );
                     if cycle {
-                        // Le chemin tel qu'écrit, relatif: un préfixe composé serait inventé.
+                        // The path as written, relative: a composed prefix would be invented.
                         out = BTreeSet::from([(route.path.clone(), true)]);
                         cyclic.push(route.line);
                     }
-                    // Un chemin servi à la fois sous une racine et relativement: relatif.
+                    // A path served both under a root and relatively: relative.
                     let relative: BTreeSet<&String> =
                         out.iter().filter(|(_, r)| *r).map(|(p, _)| p).collect();
                     out.iter()
@@ -501,8 +502,8 @@ impl Collector {
             );
             self.unresolved_at(Family::Route, *first, &reason);
         }
-        // Un cycle ne casse aucun montage en particulier: sans ce site, la famille resterait
-        // énumérée alors que des chemins listés sont relatifs.
+        // A cycle breaks no mount in particular: without this site, the family would stay
+        // enumerated while some listed paths are relative.
         if let Some(first) = cyclic.iter().min() {
             let reason = format!(
                 "{} route(s) sit under mounts that form a cycle or nest too deeply; listed paths under them are relative",
@@ -554,7 +555,7 @@ mod join_tests {
         assert_eq!(merge_path("/api/", "/x"), "/api/x");
         assert_eq!(join(Kit::Koa, "", "/x").as_deref(), Some("/x"));
     }
-    /// Le chemin d'une route sous des greffons fastify, donnés de l'intérieur vers l'extérieur.
+    /// The path of a route under fastify plugins, given from the inside to the outside.
     fn nested(path: &str, inner_to_outer: &[&str]) -> Option<String> {
         let mut trail = Trail::new(path.to_string());
         for prefix in inner_to_outer {
@@ -569,19 +570,19 @@ mod join_tests {
         assert_eq!(nested("/c", &["/x", "/v1"]).as_deref(), Some("/v1/x/c"));
         assert_eq!(nested("/c", &["/x", "/v1/"]).as_deref(), Some("/v1/x/c"));
         assert_eq!(nested("/c", &["/x/", "v1"]).as_deref(), Some("/v1/x/c"));
-        // Un greffon intérieur sous `/`: la barre finale reste, fastify sert `/v1/` et non `/v1`.
+        // An inner plugin under `/`: the trailing slash stays, fastify serves `/v1/` not `/v1`.
         assert_eq!(nested("/", &["/", "v1"]).as_deref(), Some("/v1/"));
         assert_eq!(nested("/", &["/", "/v1"]).as_deref(), Some("/v1/"));
         assert_eq!(nested("/c", &["/", "/v1"]).as_deref(), Some("/v1/c"));
         assert_eq!(nested("/", &["x", "v1"]).as_deref(), Some("/v1/x"));
-        // Un greffon sans préfixe ne change rien, où qu'il soit.
+        // A plugin without a prefix changes nothing, wherever it is.
         assert_eq!(
             nested("/c", &["", "x", "", "v1", ""]).as_deref(),
             Some("/v1/x/c")
         );
         assert_eq!(nested("/", &["", ""]).as_deref(), Some("/"));
         assert_eq!(nested("/", &["/"]).as_deref(), Some("/"));
-        // fastify 4 et 5 ne joignent pas `/v1/` et `x` de la même façon: on ne compose pas.
+        // fastify 4 and 5 do not join `/v1/` and `x` the same way: no path is composed.
         assert_eq!(nested("/c", &["x", "/v1/"]), None);
         assert_eq!(nested("/c", &["x/", "/"]), None);
         assert_eq!(nested("/c", &["x", "", "v1/"]), None);

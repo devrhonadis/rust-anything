@@ -330,7 +330,7 @@ pub fn discover(lang: Lang, root: &Path) -> anyhow::Result<crate::ts::discover::
     }
 }
 
-/// Les dossiers que la découverte de `lang` écarte d'après leur nom.
+/// The folders that `lang` discovery skips because of their name.
 pub fn skip_dirs(lang: Lang) -> &'static [&'static str] {
     match lang {
         Lang::Ts => crate::ts::discover::SKIP_DIRS,

@@ -601,9 +601,9 @@ fn a_statement_whose_message_is_not_a_plain_literal_is_not_linked() {
     assert!(checked >= 1, "no error path read in the ledger");
 }
 
-/// Le source écrit `'a\nb'` (un saut de ligne une fois évalué); le cas enregistre les quatre
-/// caractères `a`, `\`, `n`, `b`. Lu tel quel, le texte du source égalerait le message du cas et
-/// l'erreur serait liée à tort: un littéral avec un échappement n'est pas lu.
+/// The source writes `'a\nb'` (a line feed once evaluated); the case records the four characters
+/// `a`, `\`, `n`, `b`. Read as is, the text of the source would equal the case's message and the
+/// error would be linked by mistake: a literal with an escape is not read.
 #[test]
 fn a_message_literal_with_an_escape_is_not_linked_even_if_its_text_equals_the_recorded_one() {
     let root = repo("errors", "unit-error-escape");
@@ -728,7 +728,8 @@ fn a_unit_that_is_a_folder_links_only_the_export_of_the_file_the_bridge_lists() 
     assert!(b.cases.is_empty());
 }
 
-/// Même dossier, autre garde: ce que `b.ts` garde en JavaScript ne dit rien du `run` de `a.ts`.
+/// Same folder, another guard: what `b.ts` keeps in JavaScript says nothing about the `run` of
+/// `a.ts`.
 #[test]
 fn what_one_file_of_a_folder_unit_keeps_in_the_original_does_not_reach_the_same_name_of_another() {
     let root = repo("errors", "unit-folder-kept");
@@ -1021,7 +1022,7 @@ fn a_case_that_starts_with_an_option_designates_no_command() {
     cli_case(&root, "verbose", &["-v", "build"], &[], None);
     let (_, ev) = read(&root);
     let why = "cli:verbose is not read: it puts an option before the command";
-    // Ni la commande ni le drapeau global ne sont liés, et les deux notes nomment le cas.
+    // Neither the command nor the global flag is linked, and both notes name the case.
     assert_uncovered(&ev, "command:src/cli.ts#build");
     assert_uncovered(&ev, "flag:src/cli.ts#--verbose");
     assert_note(&ev, "command:src/cli.ts#build", why);
@@ -1030,7 +1031,7 @@ fn a_case_that_starts_with_an_option_designates_no_command() {
 
 #[test]
 fn a_lone_option_or_an_option_with_a_value_before_the_command_links_nothing() {
-    // `["-v"]` seul: un programme à commandes affiche l'aide ou échoue; rien n'est lié.
+    // `["-v"]` alone: a program with commands prints help or fails; nothing is linked.
     let root = repo("ts-cli", "cli-lone-option");
     let path = root.join("src/cli.ts");
     let text = std::fs::read_to_string(&path).unwrap().replace(
@@ -1040,7 +1041,7 @@ fn a_lone_option_or_an_option_with_a_value_before_the_command_links_nothing() {
     assert!(text.contains("--config"));
     std::fs::write(&path, text).unwrap();
     cli_case(&root, "lone", &["-v"], &["PORT"], None);
-    // `["--config", "serve"]`: `serve` est la valeur de `--config`, aucune commande ne tourne.
+    // `["--config", "serve"]`: `serve` is the value of `--config`, no command runs.
     cli_case(&root, "cfg", &["--config", "serve"], &[], None);
     let (_, ev) = read(&root);
     let lone = "cli:lone is not read: it puts an option before the command";
@@ -1160,7 +1161,7 @@ fn a_flag_that_takes_a_value_before_the_command_hides_the_command() {
         "{:#?}",
         ev.entries.iter().map(|e| &e.id).collect::<Vec<_>>()
     );
-    // Les deux cas mettent une option avant la commande: aucun n'est lu, donc `--config` non plus.
+    // Both cases put an option before the command: neither is read, so `--config` is not either.
     assert_uncovered(&ev, "flag:src/cli.ts#--config");
     for id in ["command:src/cli.ts#build", "command:src/cli.ts#serve"] {
         let e = assert_uncovered(&ev, id);
@@ -2720,9 +2721,9 @@ fn app_record_ends_with_the_obligations_that_have_no_case() {
     serde_json::from_str::<Value>(&stdout(&out)).unwrap();
 }
 
-// Le code de sortie enregistré, les sous-commandes absentes et la portée des homonymes.
+// The recorded exit code, the absent subcommands and the scope of same-named options.
 
-/// Un cas CLI écrit tel quel, pour les en-têtes que `cli_case` ne sait pas écrire.
+/// A CLI case written as is, for the headers that `cli_case` cannot write.
 fn cli_case_raw(root: &Path, name: &str, text: &str) {
     put(root, &format!("rust/app-cases/{name}.toml"), text);
 }
@@ -2752,7 +2753,7 @@ fn only_a_recorded_exit_code_of_zero_proves_a_command_a_flag_or_a_variable() {
             assert_note(&ev, id, &why);
         }
     }
-    // Le même cas en sortie 0, écrite de trois façons ou absente: tout est lié.
+    // The same case with exit 0, written three ways or absent: everything is linked.
     for (tag, header) in [
         ("absent", ""),
         ("success", "status = \"success\"\n"),
@@ -2786,7 +2787,7 @@ fn a_binding_to_a_case_that_is_not_read_still_declares_it() {
     let e = entry(&ev, "command:tool/cli.py#build");
     assert_eq!(e.state, Link::Declared, "{e:#?}");
     assert_eq!(e.cases, ["cli:boom"]);
-    // Le cas reste non lu pour les autres obligations.
+    // The case stays unread for the other obligations.
     assert_uncovered(&ev, "env:PORT");
 }
 
@@ -2832,7 +2833,7 @@ fn an_option_of_a_command_that_exists_twice_is_not_declared_for_the_other_one() 
     let root = repo("ts-cli", "cli-twins-scope");
     let text = std::fs::read_to_string(root.join("src/cli.ts")).unwrap();
     put(&root, "src/other.ts", &text);
-    // `--port` est une option de `serve`, pas de `build`, dans les deux fichiers.
+    // `--port` is an option of `serve`, not of `build`, in both files.
     cli_case(
         &root,
         "c1",

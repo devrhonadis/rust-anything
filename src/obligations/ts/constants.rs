@@ -1,9 +1,9 @@
-//! Ce que le fichier lie une fois pour toutes, lu avant la visite: les constantes de texte
-//! (`const API_PREFIX = "/api/v1"`), les noms de fonctions et de classes, et les méthodes de
-//! routage détachées de leur objet (`const get = app.get.bind(app)`, `const { get } = app`).
+//! What the file binds once and for all, read before the visit: text constants
+//! (`const API_PREFIX = "/api/v1"`), function and class names, and routing methods detached
+//! from their object (`const get = app.get.bind(app)`, `const { get } = app`).
 //!
-//! Lu d'avance, car une fonction écrite plus haut que la constante s'en sert aussi. Un nom lié
-//! plusieurs fois n'est jamais résolu ici: l'appelant vérifie `Bindings::is_ambiguous`.
+//! Read ahead, because a function written above the constant uses it too. A name bound more
+//! than once is never resolved here: the caller checks `Bindings::is_ambiguous`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,31 +16,31 @@ use oxc_ast_visit::{Visit, walk};
 use super::MAX_DEPTH;
 use super::syntax::{as_call, as_member, ident, key_name, member_name, method, text};
 
-/// Une méthode d'un objet détachée de lui: `get` dans `const get = app.get.bind(app)`.
+/// A method of an object detached from it: `get` in `const get = app.get.bind(app)`.
 #[derive(Clone, Debug)]
 pub(super) struct Detached {
-    /// Le nom de la méthode (`get`, `post`, `route`...).
+    /// The method name (`get`, `post`, `route`...).
     pub method: String,
-    /// La variable dont elle vient (`app`), si c'est un simple nom.
+    /// The variable it comes from (`app`), if it is a plain name.
     pub object: Option<String>,
-    /// Les arguments liés d'avance par `bind` après `this`: au plus le chemin. `Some(None)`: un
-    /// argument lié qui n'est pas un littéral.
+    /// The arguments bound ahead by `bind` after `this`: the path at most. `Some(None)`: a
+    /// bound argument that is not a literal.
     pub bound_path: Option<Option<String>>,
 }
 
 #[derive(Default)]
 pub(super) struct Constants {
-    /// `const NOM = "texte"` (`Some`), ou un texte calculé (`None`: gabarit à expressions,
-    /// concaténation, `let`/`var` initialisé par un texte, qui peut changer).
+    /// `const NAME = "text"` (`Some`), or a computed text (`None`: template with expressions,
+    /// concatenation, `let`/`var` initialized with a text, which can change).
     strings: HashMap<String, Option<String>>,
-    /// Les fonctions et les classes déclarées (`function f`, `class C`, `const f = () => {}`).
+    /// The declared functions and classes (`function f`, `class C`, `const f = () => {}`).
     functions: HashSet<String>,
-    /// Les méthodes détachées, par nom de variable.
+    /// The detached methods, by variable name.
     detached: HashMap<String, Detached>,
-    /// Les débuts des appels `x.m.bind(...)` qui initialisent une variable lue ici.
+    /// The starts of the `x.m.bind(...)` calls that initialize a variable read here.
     bind_spans: HashSet<u32>,
-    /// `const doc = app.route("/doc")`: le chemin (`None` s'il n'est pas un littéral) dont les
-    /// verbes appelés sur la variable déclarent la route.
+    /// `const doc = app.route("/doc")`: the path (`None` if it is not a literal) whose verbs
+    /// called on the variable declare the route.
     route_vars: HashMap<String, Option<String>>,
 }
 
@@ -51,8 +51,8 @@ impl Constants {
         reader
     }
 
-    /// Le texte d'une constante: `Some(Some(t))` littéral, `Some(None)` calculé, `None` si le
-    /// nom ne porte pas de texte connu.
+    /// The text of a constant: `Some(Some(t))` literal, `Some(None)` computed, `None` if the
+    /// name holds no known text.
     pub(super) fn string(&self, name: &str) -> Option<Option<&str>> {
         self.strings.get(name).map(Option::as_deref)
     }
@@ -65,12 +65,12 @@ impl Constants {
         self.detached.get(name)
     }
 
-    /// L'appel `bind` qui commence à `start` initialise-t-il une variable suivie?
+    /// Does the `bind` call that starts at `start` initialize a tracked variable?
     pub(super) fn is_tracked_bind(&self, start: u32) -> bool {
         self.bind_spans.contains(&start)
     }
 
-    /// Le chemin d'une variable qui porte `app.route(chemin)`: `Some(None)` s'il est calculé.
+    /// The path of a variable that holds `app.route(path)`: `Some(None)` if it is computed.
     pub(super) fn route_var(&self, name: &str) -> Option<Option<&str>> {
         self.route_vars.get(name).map(Option::as_deref)
     }
@@ -105,7 +105,7 @@ impl Constants {
                     self.detached.insert(name, detached);
                 }
             }
-            // `const { get, post: p } = app`: chaque méthode prise sur l'objet.
+            // `const { get, post: p } = app`: each method taken from the object.
             BindingPattern::ObjectPattern(object) => {
                 let Some(source) = ident(init) else { return };
                 for p in &object.properties {
@@ -127,7 +127,7 @@ impl Constants {
         }
     }
 
-    /// `app.get.bind(app, ...)` ou `app.get` seul.
+    /// `app.get.bind(app, ...)` or `app.get` alone.
     fn detach(&mut self, init: &Expression<'_>) -> Option<Detached> {
         if let Some(call) = as_call(init) {
             if method(call).as_deref() != Some("bind") {
@@ -155,7 +155,7 @@ impl Constants {
     }
 }
 
-/// Un texte: `Some(Some(t))` littéral, `Some(None)` gabarit à expressions ou concaténation.
+/// A text: `Some(Some(t))` literal, `Some(None)` template with expressions or concatenation.
 fn text_value(expr: &Expression<'_>) -> Option<Option<String>> {
     if let Some(t) = text(expr) {
         return Some(Some(t));
@@ -163,8 +163,8 @@ fn text_value(expr: &Expression<'_>) -> Option<Option<String>> {
     is_text(expr, 0).then_some(None)
 }
 
-/// L'expression rend-elle un texte (gabarit, ou concaténation dont un côté est un texte)? Au-delà
-/// de la borne de profondeur, on répond oui: un texte calculé est un site, jamais un silence.
+/// Does the expression return a text (template, or concatenation with a text on one side)?
+/// Beyond the depth bound, the answer is yes: a computed text is a site, never a silence.
 fn is_text(expr: &Expression<'_>, depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return true;

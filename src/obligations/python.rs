@@ -1,10 +1,10 @@
-//! Détecteur de surface pour Python: commandes, drapeaux, routes et variables d'environnement.
+//! Surface detector for Python: commands, flags, routes and environment variables.
 //!
-//! Le fichier est lu avec tree-sitter, jamais avec des expressions régulières: ni une chaîne ni un
-//! commentaire ne peut donc passer pour du code. Les noms passent par les `import` du fichier
-//! (`import os as o` puis `o.getenv("X")`), et les variables qui portent un analyseur d'arguments
-//! ou une application web sont suivies dans le fichier. Tout site vu mais impossible à énumérer
-//! est rangé dans `unresolved`: le registre échoue du côté sûr.
+//! The file is read with tree-sitter, never with regular expressions, so neither a string nor a
+//! comment can pass for code. Names go through the file's `import`s (`import os as o` then
+//! `o.getenv("X")`), and variables that hold an argument parser or a web application are followed
+//! within the file. Every site that is seen but cannot be enumerated is put in `unresolved`: the
+//! registry fails on the safe side.
 
 mod argparse;
 mod argv;
@@ -38,7 +38,7 @@ use super::Family;
 use super::surface::{Found, Surface, UnresolvedInFile};
 use crate::lang::syntax::{self, named_children, text};
 
-/// Les analyseurs d'arguments sans détecteur: leur seul import est un site non énuméré.
+/// Argument parsers without a detector: their import alone is an unenumerated site.
 const OTHER_PARSERS: &[&str] = &[
     "docopt",
     "fire",
@@ -58,13 +58,13 @@ const OTHER_PARSERS: &[&str] = &[
     "hydra",
 ];
 
-/// Les bibliothèques qui lisent l'environnement sans qu'on puisse en énumérer les variables.
+/// Libraries that read the environment without a way to enumerate its variables.
 const ENV_HELPERS: &[&str] = &[
     "environs", "decouple", "dotenv", "envparse", "environ", "dynaconf",
 ];
 
-/// Les modules de la bibliothèque standard dont aucun objet n'est un analyseur d'arguments: une
-/// variable qui en reçoit un n'est pas un parseur.
+/// Standard library modules none of whose objects is an argument parser: a variable that receives
+/// one is not a parser.
 const NON_PARSER_MODULES: &[&str] = &[
     "csv",
     "json",
@@ -99,8 +99,8 @@ const NON_PARSER_MODULES: &[&str] = &[
     "queue",
 ];
 
-/// Les modules de la bibliothèque standard dont un `from m import *` ne lie rien qui déclare une
-/// commande, un drapeau ou une route, ni ne lise l'environnement pour l'application.
+/// Standard library modules whose `from m import *` binds nothing that declares a command, a flag
+/// or a route, or reads the environment for the application.
 const STAR_INERT_STDLIB: &[&str] = &[
     "math",
     "cmath",
@@ -135,7 +135,7 @@ const STAR_INERT_STDLIB: &[&str] = &[
     "contextlib",
 ];
 
-/// Les fonctions intégrées qui construisent une valeur ordinaire.
+/// Built-in functions that build an ordinary value.
 const PLAIN_BUILDERS: &[&str] = &[
     "dict",
     "list",
@@ -150,7 +150,7 @@ const PLAIN_BUILDERS: &[&str] = &[
     "frozenset",
 ];
 
-/// Les frameworks web sans détecteur.
+/// Web frameworks without a detector.
 const OTHER_SERVERS: &[&str] = &[
     "tornado",
     "bottle",
@@ -165,7 +165,7 @@ const OTHER_SERVERS: &[&str] = &[
     "pecan",
 ];
 
-/// Les modules qui définissent des routes qu'un détecteur sait lire.
+/// Modules that define routes a detector can read.
 const ROUTE_MODULES: &[&str] = &[
     "flask",
     "fastapi",
@@ -175,7 +175,7 @@ const ROUTE_MODULES: &[&str] = &[
     "quart",
 ];
 
-/// La surface déclarée par un fichier Python (`path` relatif au dépôt, séparateurs `/`).
+/// The surface declared by a Python file (`path` relative to the repository, `/` separators).
 pub(super) fn surface(path: &str, source: &str) -> Surface {
     let language = tree_sitter_python::LANGUAGE.into();
     let Some(tree) = syntax::parse(&language, source) else {
@@ -194,13 +194,14 @@ pub(super) fn surface(path: &str, source: &str) -> Surface {
     ctx.out
 }
 
-/// La commande qui possède un analyseur d'arguments, telle qu'elle est écrite dans ce fichier.
+/// The command that owns an argument parser, as written in this file.
 #[derive(Clone, Debug, PartialEq)]
 struct Cmd {
-    /// Le chemin de la commande, sous-commandes séparées par une espace; `None` pour la racine.
+    /// The command path, subcommands separated by a space; `None` for the root.
     path: Option<String>,
-    /// `false` quand le rattachement n'est pas déterminé dans ce fichier: parseur reçu d'ailleurs
-    /// ou nom de commande qui n'est pas un littéral. Le chemin est alors relatif, et un site le dit.
+    /// `false` when the attachment is not determined in this file: a parser received from
+    /// elsewhere or a command name that is not a literal. The path is then relative, and a site
+    /// says so.
     certain: bool,
 }
 
@@ -212,7 +213,7 @@ impl Cmd {
         }
     }
 
-    /// Un parseur venu d'ailleurs (paramètre, import): sa place n'est pas connue ici.
+    /// A parser that comes from elsewhere (parameter, import): its place is not known here.
     fn elsewhere() -> Self {
         Self {
             path: None,
@@ -238,7 +239,7 @@ impl Cmd {
         }
     }
 
-    /// Une sous-commande dont le nom n'est pas un littéral.
+    /// A subcommand whose name is not a literal.
     fn unnamed(&self) -> Self {
         Self {
             path: self.path.clone(),
@@ -247,30 +248,30 @@ impl Cmd {
     }
 }
 
-/// Ce qu'une variable du fichier porte.
+/// What a variable of the file holds.
 #[derive(Clone, Debug)]
 enum Var {
-    /// Un parseur argparse, avec l'identité de l'appel qui l'a construit (table `parsers`).
+    /// An argparse parser, with the identity of the call that built it (`parsers` table).
     Parser(Cmd, usize),
     Subparsers(Cmd),
-    /// Une commande ou un groupe click: l'indice dans la table de `click`.
+    /// A click command or group: the index in the `click` table.
     Click(usize),
-    /// Une application Typer, avec la clé sous laquelle elle est déclarée (vide tant que
-    /// l'appel du constructeur n'est pas rangé dans une variable).
+    /// A Typer application, with the key under which it is declared (empty as long as the
+    /// constructor call is not stored in a variable).
     Typer(String),
-    /// Une application ou un routeur web, avec sa bibliothèque.
+    /// A web application or router, with its library.
     Web(&'static str),
 }
 
-/// Ce qu'on sait d'une expression qui devrait porter un objet suivi.
+/// What is known about an expression that should hold a followed object.
 enum Value {
     Known(Var),
-    /// Un paramètre de la fonction englobante: on ne sait pas ce que l'appelant passe.
+    /// A parameter of the enclosing function: what the caller passes is not known.
     Param,
     Unknown,
 }
 
-/// Un drapeau trouvé, avant de savoir à quelle commande il appartient.
+/// A flag that was found, before knowing which command it belongs to.
 #[derive(Clone, Debug)]
 struct FlagDecl {
     name: String,
@@ -283,69 +284,69 @@ struct Ctx<'t> {
     source: &'t str,
     imports: Imports,
     out: Surface,
-    /// Les variables suivies, par clé de portée (`var_key`): `parser` au module,
-    /// `parser@<portée>` dans une fonction.
+    /// The followed variables, by scope key (`var_key`): `parser` at module level,
+    /// `parser@<scope>` inside a function.
     vars: HashMap<String, Var>,
-    /// Les noms (sans portée) de toutes les clés de `vars`, `env_aliases` et `non_parsers`: un
-    /// nom absent n'a pas à être résolu.
+    /// The names (without scope) of all keys of `vars`, `env_aliases` and `non_parsers`: a name
+    /// that is absent needs no resolving.
     var_names: HashSet<String>,
-    /// Les variables qui désignent tout l'environnement (`env = os.environ`), par clé de portée.
+    /// The variables that stand for the whole environment (`env = os.environ`), by scope key.
     env_aliases: HashSet<String>,
-    /// Les variables dont la valeur n'est prouvée être aucun parseur (littéral, `csv.reader()`,
-    /// classe du fichier sans base), par clé de portée.
+    /// The variables whose value is proven to be no parser (literal, `csv.reader()`, a class of
+    /// the file without a base), by scope key.
     non_parsers: HashSet<String>,
     scopes: scope::Scopes,
-    /// Les noms de `__all__`, si le module en définit un.
+    /// The names in `__all__`, if the module defines one.
     all: Option<Vec<String>>,
-    /// Le fichier est le `__init__.py` d'un paquet: ses imports sont ce qu'il réexporte.
+    /// The file is the `__init__.py` of a package: its imports are what it re-exports.
     package: bool,
-    /// Les modules importés par un nom littéral (`importlib.import_module("x")`), avec la ligne.
+    /// The modules imported by a literal name (`importlib.import_module("x")`), with the line.
     loaded: Vec<(String, u32)>,
-    /// Les fonctions définies dans le fichier, par nom.
+    /// The functions defined in the file, by name.
     functions: HashMap<String, Node<'t>>,
-    /// Les noms de paramètre de toutes les fonctions du fichier: un nom qui n'y figure pas n'est
-    /// jamais un paramètre, sans qu'on ait à remonter l'arbre.
+    /// The parameter names of all functions of the file: a name that is not here is never a
+    /// parameter, with no need to climb the tree.
     parameters: HashSet<String>,
-    /// Les expressions que chaque fonction du fichier retourne, par nom de fonction.
+    /// The expressions each function of the file returns, by function name.
     returns: HashMap<String, Vec<Node<'t>>>,
-    /// Les fonctions dont un site non énuméré est déjà signalé (une fois par fonction).
+    /// The functions for which an unenumerated site is already reported (once per function).
     reported: HashSet<usize>,
-    /// Les classes qui héritent de `BaseSettings`, avec leur configuration.
+    /// The classes that inherit from `BaseSettings`, with their configuration.
     settings: HashMap<String, env::Settings<'t>>,
-    /// Les classes qui héritent d'une classe de réglages importée: leurs sous-classes aussi.
+    /// The classes that inherit from an imported settings class: so do their subclasses.
     foreign_settings: HashSet<String>,
-    /// Les classes définies dans le fichier, par nom (modèles imbriqués des réglages).
+    /// The classes defined in the file, by name (nested models of the settings).
     classes: HashMap<String, Node<'t>>,
-    /// Pour chaque appel, la fonction qui le contient (`None` hors de toute fonction).
+    /// For each call, the function that contains it (`None` outside any function).
     call_owner: HashMap<usize, Option<String>>,
-    /// Les fonctions du fichier appelées hors de toute fonction (exécutées au chargement).
+    /// The functions of the file called outside any function (run at load).
     module_calls: HashSet<String>,
-    /// Les variables qui portent un objet venu d'un autre module (nom importé, appel d'une
-    /// fonction importée): ce qu'on y déclare est nommé, avec un site.
+    /// The variables that hold an object from another module (imported name, call of an imported
+    /// function): what is declared on them is named, with a site.
     received: HashSet<String>,
     parsers: argparse::Table,
     leaks: leak::State,
-    /// Les variables dont l'origine est prouvée étrangère à un framework web (littéral, `dict()`,
-    /// `requests.Session()`...): leurs méthodes `get` ou `route` ne déclarent pas de route.
+    /// The variables whose origin is proven foreign to a web framework (literal, `dict()`,
+    /// `requests.Session()`...): their `get` or `route` methods do not declare a route.
     others: HashSet<String>,
-    /// Les variables construites par une classe de `rest_framework` (routeurs).
+    /// The variables built by a `rest_framework` class (routers).
     drf: HashSet<String>,
     argv: argv::State,
     hand: hand::State,
     libs: libs::State,
-    /// La profondeur courante de `value_of`: une chaîne d'appels de milliers de niveaux s'arrête.
+    /// The current depth of `value_of`: a chain of calls thousands of levels deep stops.
     depth: Cell<usize>,
     click: click::State,
     typer: typer::State,
-    /// Les noms qui portent une méthode de route (`route = app.route`), par clé de portée.
+    /// The names that hold a route method (`route = app.route`), by scope key.
     route_aliases: HashMap<String, routes::RouteAlias>,
-    /// Pour chaque `path()` de Django inclus par un autre `path()` du fichier, ceux qui l'incluent.
+    /// For each Django `path()` included by another `path()` of the file, the ones that include it.
     django_mounts: HashMap<usize, Vec<Node<'t>>>,
-    /// Les listes de motifs que le fichier monte par leur nom.
+    /// The pattern lists the file mounts by name.
     django_lists: HashSet<String>,
-    /// Les préfixes de montage des routes Flask, FastAPI, Starlette et aiohttp.
+    /// The mount prefixes of Flask, FastAPI, Starlette and aiohttp routes.
     mounts: mounts::State,
-    /// Les configurations de framework qui lisent l'environnement (Flask, Starlette).
+    /// The framework configurations that read the environment (Flask, Starlette).
     config: config::State,
 }
 
@@ -396,8 +397,8 @@ impl<'t> Ctx<'t> {
         text(node, self.source)
     }
 
-    /// Le nom qualifié qu'une expression désigne par un import, sauf si un nom local du même nom
-    /// le masque (`def f(os): os.environ`).
+    /// The qualified name an expression stands for through an import, unless a local name of the
+    /// same spelling hides it (`def f(os): os.environ`).
     fn qualify(&self, node: Node) -> Option<String> {
         let qualified = self.imports.qualify(node, self.source)?;
         if scope::base_identifier(node).is_some_and(|b| self.scopes.shadows_import(b, self.source))
@@ -407,8 +408,8 @@ impl<'t> Ctx<'t> {
         Some(qualified)
     }
 
-    /// La clé sous laquelle une variable est suivie: son nom, suivi de `@portée` quand une
-    /// fonction ou une classe la lie. `self.x` et `cls.x` restent au niveau du fichier.
+    /// The key under which a variable is followed: its name, followed by `@scope` when a
+    /// function or a class binds it. `self.x` and `cls.x` stay at file level.
     fn var_key(&self, node: Node) -> Option<String> {
         let plain = key(node, self.source)?;
         let Some(base) = scope::base_identifier(node) else {
@@ -423,8 +424,8 @@ impl<'t> Ctx<'t> {
         })
     }
 
-    /// La clé de portée de `node` si son nom porte quelque chose de suivi; la recherche par nom
-    /// d'abord évite de résoudre la portée de chaque identifiant du fichier.
+    /// The scope key of `node` if its name holds something followed; looking up the name first
+    /// avoids resolving the scope of every identifier of the file.
     fn tracked_key(&self, node: Node) -> Option<String> {
         let plain = key(node, self.source)?;
         if !self.var_names.contains(&plain) {
@@ -433,7 +434,7 @@ impl<'t> Ctx<'t> {
         self.var_key(node)
     }
 
-    /// La variable suivie que `node` désigne à cet endroit.
+    /// The followed variable that `node` stands for at this place.
     fn var(&self, node: Node) -> Option<&Var> {
         self.tracked_key(node).and_then(|k| self.vars.get(&k))
     }
@@ -472,7 +473,7 @@ impl<'t> Ctx<'t> {
         self.out.recognised.insert((family, library.to_string()));
     }
 
-    /// Les sites qu'un simple `import` suffit à signaler, et la table des fonctions.
+    /// The sites that a plain `import` is enough to report, and the table of functions.
     fn read_imports(&mut self) {
         for module in OTHER_PARSERS {
             if let Some(line) = self.imports.line_of(module) {
@@ -486,11 +487,11 @@ impl<'t> Ctx<'t> {
         self.exported_environment();
     }
 
-    /// `from m import *`: les noms liés ne se voient pas. Pour un module de la bibliothèque
-    /// standard dont les exports utiles sont connus (`ast::STAR_NAMES`), ils sont liés et lus comme
-    /// par un import nommé; pour un module standard sans surface, rien; pour tout autre module (du
-    /// dépôt, d'un paquet, ou standard avec une surface que le détecteur lit par ses noms:
-    /// `argparse`, `http.server`...), un site sur chaque famille de surface.
+    /// `from m import *`: the bound names are not visible. For a standard library module whose
+    /// useful exports are known (`ast::STAR_NAMES`), they are bound and read as by a named import;
+    /// for a standard module without a surface, nothing; for any other module (of the repository,
+    /// of a package, or a standard one with a surface the detector reads by name: `argparse`,
+    /// `http.server`...), a site on each surface family.
     fn star_imports(&mut self) {
         for (module, at) in self.imports.stars.clone() {
             let bound = ast::STAR_NAMES.iter().any(|(m, _)| *m == module);
@@ -510,8 +511,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Un seul parcours, sans récursion: les fonctions et leurs paramètres, les classes, ce que
-    /// chaque fonction retourne, et pour chaque appel la fonction qui le contient.
+    /// A single walk, without recursion: the functions and their parameters, the classes, what
+    /// each function returns, and for each call the function that contains it.
     fn read_definitions(&mut self) {
         let mut functions = HashMap::new();
         let mut parameters = HashSet::new();
@@ -534,7 +535,7 @@ impl<'t> Ctx<'t> {
                         inner = Some(names.len() - 1);
                     }
                 }
-                // Le corps d'une lambda s'exécute plus tard, quand on l'appelle.
+                // The body of a lambda runs later, when it is called.
                 "lambda" => {
                     names.push("<lambda>".to_string());
                     inner = Some(names.len() - 1);
@@ -574,8 +575,8 @@ impl<'t> Ctx<'t> {
         self.module_calls = module_calls;
     }
 
-    /// L'appel s'exécute au chargement du module: hors de toute fonction, ou dans une fonction
-    /// que le module appelle lui-même (`def main(): cli()` puis `main()`).
+    /// The call runs when the module loads: outside any function, or inside a function that the
+    /// module itself calls (`def main(): cli()` then `main()`).
     fn runs_at_load(&self, call: Node) -> bool {
         match self.call_owner.get(&call.id()) {
             Some(None) => true,
@@ -584,8 +585,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `__all__` réexporte `environ`, `getenv` ou `argv`: ceux qui l'importent lisent sans qu'on
-    /// le voie.
+    /// `__all__` re-exports `environ`, `getenv` or `argv`: whoever imports them reads without it
+    /// being visible.
     fn exported_environment(&mut self) {
         let mut exported = Vec::new();
         for statement in named_children(self.root) {
@@ -614,7 +615,7 @@ impl<'t> Ctx<'t> {
                 }
             }
         }
-        // Sans `__all__`, un `__init__.py` réexporte tout ce qu'il importe.
+        // Without `__all__`, an `__init__.py` re-exports everything it imports.
         if self.package && self.all.is_none() {
             for statement in named_children(self.root) {
                 if statement.kind() != "import_from_statement" {
@@ -689,7 +690,7 @@ impl<'t> Ctx<'t> {
         self.raw_server_class(class);
     }
 
-    /// Une lecture de `os.environ` ou de `sys.argv`, ou une référence à un objet suivi.
+    /// A read of `os.environ` or `sys.argv`, or a reference to a followed object.
     fn reference(&mut self, node: Node<'t>) {
         self.tracked_reference(node);
         self.route_method_reference(node);
@@ -704,8 +705,8 @@ impl<'t> Ctx<'t> {
             self.environ_use(node);
             return;
         }
-        // La résolution par les imports est une simple recherche; remonter l'arbre (`is_reference`,
-        // `is_parameter`) coûte la profondeur du nœud, on ne le fait que pour un nom importé.
+        // Resolving through imports is a simple lookup; climbing the tree (`is_reference`,
+        // `is_parameter`) costs the depth of the node, so it is done only for an imported name.
         let Some(qualified) = self.qualify(node) else {
             return;
         };
@@ -723,8 +724,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `exec`, `eval`, `compile` (fonctions intégrées) et `runpy.run_path`/`run_module`: du code
-    /// lu dans une chaîne ou un autre fichier s'exécute; ce qu'il déclare ou lit ne se voit pas.
+    /// `exec`, `eval`, `compile` (built-in functions) and `runpy.run_path`/`run_module`: code read
+    /// from a string or another file runs; what it declares or reads is not visible.
     fn dynamic_code(&mut self, call: Node<'t>) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -772,7 +773,7 @@ impl<'t> Ctx<'t> {
         self.route_decorated(definition, &decorators);
     }
 
-    /// Suit les variables qui portent un analyseur, une application ou une commande.
+    /// Follows the variables that hold a parser, an application or a command.
     fn assignment(&mut self, node: Node<'t>) {
         let Some(left) = node.child_by_field_name("left") else {
             return;
@@ -825,9 +826,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `env = os.environ`: les lectures de `env` sont celles de l'environnement. Au niveau du
-    /// module, sous un nom public, l'alias s'importe d'ailleurs (`from .config import env`):
-    /// ce qu'on y lit ne se voit pas ici.
+    /// `env = os.environ`: reads of `env` are reads of the environment. At module level, under a
+    /// public name, the alias can be imported elsewhere (`from .config import env`): what is read
+    /// through it is not visible here.
     fn environment_alias(&mut self, left: Node<'t>, right: Node<'t>, plain: &str, target: &str) {
         let whole = left.kind() == "identifier"
             && (self.qualify(right).is_some_and(|q| env::is_environment(&q))
@@ -855,9 +856,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// La valeur n'est prouvée être aucun parseur: un littéral, une valeur construite par une
-    /// fonction intégrée ou un module de la bibliothèque standard sans parseur, une instance d'une
-    /// classe du fichier sans base.
+    /// The value is proven to be no parser: a literal, a value built by a built-in function or by
+    /// a standard library module without a parser, an instance of a class of the file without a
+    /// base.
     fn proven_non_parser(&self, node: Node<'t>) -> bool {
         match node.kind() {
             "string"
@@ -902,9 +903,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// L'expression porte un objet venu d'un autre module: un nom importé (qui n'est pas d'une
-    /// bibliothèque que le détecteur lit déjà), le résultat d'une fonction importée, ou une
-    /// variable qui en a reçu un.
+    /// The expression holds an object from another module: an imported name (not from a library
+    /// the detector already reads), the result of an imported function, or a variable that
+    /// received one.
     fn is_received(&self, node: Node<'t>) -> bool {
         match node.kind() {
             "identifier" | "attribute" => {
@@ -947,7 +948,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le nom est un paramètre d'une fonction qui contient `node`.
+    /// The name is a parameter of a function that contains `node`.
     fn is_parameter(&self, node: Node) -> bool {
         let name = self.text(node);
         name != "self"
@@ -957,7 +958,7 @@ impl<'t> Ctx<'t> {
                 .any(|f| parameter_names(f, self.source).iter().any(|p| p == name))
     }
 
-    /// L'objet qu'un appel construit ou renvoie, sans rien émettre.
+    /// The object a call builds or returns, without emitting anything.
     fn call_value(&self, call: Node<'t>) -> Value {
         let Some(function) = call.child_by_field_name("function") else {
             return Value::Unknown;
@@ -974,7 +975,7 @@ impl<'t> Ctx<'t> {
         self.factory_value(function)
     }
 
-    /// `build_parser()`: une fonction du fichier qui retourne un objet suivi le rend.
+    /// `build_parser()`: a function of the file that returns a followed object gives it back.
     fn factory_value(&self, function: Node<'t>) -> Value {
         if function.kind() != "identifier" {
             return Value::Unknown;
@@ -993,9 +994,9 @@ impl<'t> Ctx<'t> {
         Value::Unknown
     }
 
-    /// `importlib.import_module("x")` et `__import__("x")` importent `x` comme `import x`; un nom
-    /// calculé charge un module qu'on ne connaît pas (greffons, commandes chargées en boucle). Les
-    /// points d'entrée des paquets installés chargent des greffons de la même façon.
+    /// `importlib.import_module("x")` and `__import__("x")` import `x` like `import x`; a computed
+    /// name loads a module that is not known (plugins, commands loaded in a loop). The entry
+    /// points of installed packages load plugins the same way.
     fn dynamic_import(&mut self, call: Node<'t>) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -1012,7 +1013,7 @@ impl<'t> Ctx<'t> {
                 .get(0, "name")
                 .and_then(|n| ast::literal_string(n, self.source))
             {
-                // Un import relatif charge un module du dépôt, lu à part.
+                // A relative import loads a module of the repository, read separately.
                 Some(name) if name.starts_with('.') => {}
                 Some(name) => {
                     let top = name.split('.').next().unwrap_or_default().to_string();
@@ -1037,9 +1038,9 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `cli(auto_envvar_prefix="APP")`: click lit alors chaque option dans une variable
-    /// `APP_<OPTION>` (et `APP_<COMMANDE>_<OPTION>` sous un groupe). La règle exacte dépend du nom
-    /// interne de chaque option et du contexte: un site, pas des noms devinés.
+    /// `cli(auto_envvar_prefix="APP")`: click then reads each option from a variable
+    /// `APP_<OPTION>` (and `APP_<COMMAND>_<OPTION>` under a group). The exact rule depends on the
+    /// internal name of each option and on the context: a site, not guessed names.
     fn auto_envvar(&mut self, call: Node<'t>) {
         if !self.click_imported() && !self.imports.has("typer") {
             return;
@@ -1052,8 +1053,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Les paquets importés que rien ne classe: ni standard, ni lus ou signalés par le
-    /// détecteur, ni connus inertes. Une entrée par paquet, à la première ligne.
+    /// The imported packages that nothing classifies: neither standard, nor read or reported by
+    /// the detector, nor known to be inert. One entry per package, at the first line.
     fn unknown_packages(&mut self) {
         let mut first: BTreeMap<String, u32> = BTreeMap::new();
         let imported = self.imports.modules().map(|(m, l)| (m.to_string(), l));
@@ -1087,25 +1088,25 @@ impl<'t> Ctx<'t> {
         self.config_finish();
     }
 
-    /// Un site non énuméré par fonction: les appels suivants de la même fonction le répètent.
+    /// One unenumerated site per function: the later calls of the same function repeat it.
     fn once_per_function(&mut self, node: Node) -> bool {
         let id = enclosing_functions(node).next().map_or(0, |f| f.id() + 1);
         self.reported.insert(id)
     }
 
-    /// Un module d'un des frameworks web dont les routes se lisent est importé.
+    /// A module of one of the web frameworks whose routes can be read is imported.
     fn route_framework_imported(&self) -> bool {
         ROUTE_MODULES.iter().any(|m| self.imports.has(m))
     }
 }
 
-/// La classe qui contient `node`, la plus proche d'abord.
+/// The class that contains `node`, the nearest first.
 fn enclosing_class(node: Node) -> Option<Node> {
     std::iter::successors(node.parent(), |n| n.parent()).find(|n| n.kind() == "class_definition")
 }
 
-/// Le nom d'un paramètre positionnel, dans la même forme que le détecteur TS/JS: `<path>` quand
-/// il est requis, `[path]` quand il est facultatif, `...` quand il prend plusieurs valeurs.
+/// The name of a positional parameter, in the same form as the TS/JS detector: `<path>` when it
+/// is required, `[path]` when it is optional, `...` when it takes several values.
 fn positional_name(name: &str, optional: bool, variadic: bool) -> String {
     let dots = if variadic { "..." } else { "" };
     if optional {
@@ -1115,7 +1116,7 @@ fn positional_name(name: &str, optional: bool, variadic: bool) -> String {
     }
 }
 
-/// Ce qu'un nom qualifié construit quand on l'appelle, pour les objets que le détecteur suit.
+/// What a qualified name builds when it is called, for the objects the detector follows.
 fn constructed(qualified: &str, call: usize) -> Option<Var> {
     match (head(qualified), last(qualified)) {
         ("argparse", "ArgumentParser") => Some(Var::Parser(Cmd::root(), call)),
@@ -1128,8 +1129,8 @@ fn constructed(qualified: &str, call: usize) -> Option<Var> {
     }
 }
 
-/// Le nom d'un drapeau parmi ses écritures: la première option longue, les autres vont dans le
-/// détail. `None` sans écriture.
+/// The name of a flag among its spellings: the first long option, the others go in the detail.
+/// `None` without a spelling.
 fn flag_names(spellings: &[String]) -> Option<(String, Option<String>)> {
     let primary = spellings
         .iter()
@@ -1146,12 +1147,12 @@ fn flag_names(spellings: &[String]) -> Option<(String, Option<String>)> {
 
 const AUTO_ENVVAR: &str = "options are read from environment variables under auto_envvar_prefix; their names are not enumerated";
 
-/// Le nom d'une clé de variable, sans sa portée.
+/// The name of a variable key, without its scope.
 fn shown(key: &str) -> &str {
     key.split('@').next().unwrap_or(key)
 }
 
-/// Un extrait de code sur une seule ligne et court, pour un détail.
+/// A short code excerpt on a single line, for a detail.
 fn clip(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > 40 {

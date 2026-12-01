@@ -1,7 +1,8 @@
-//! Ce que chaque entrée du journal devient: refusée par l'original, déjà enregistrée, expliquée
-//! par le registre, ou hors du registre. Le refus d'abord: une entrée n'est « enregistrée » ou
-//! « expliquée » que si la règle qui lie les cas (`Lens`, donc `read_case` et `place`) le dit, et
-//! dans le doute (une règle qui refuse, un site non lu, un registre `unknown`) elle est dehors.
+//! What each journal entry becomes: refused by the original, already recorded, explained by the
+//! registry, or outside the registry. Refusal comes first: an entry is "recorded" or
+//! "explained" only if the rule that links the cases (`Lens`, so `read_case` and `place`) says
+//! so, and when in doubt (a rule that refuses, an unread site, an `unknown` registry) it is
+//! outside.
 
 use std::collections::BTreeSet;
 
@@ -14,19 +15,19 @@ use crate::obligations::evidence::{CliProbe, HttpProbe, Lens};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "class", rename_all = "kebab-case")]
 pub(crate) enum Class {
-    /// L'original l'a refusée (sortie non nulle, réponse hors 2xx ou absente): elle ne dit rien de
-    /// ce que le programme doit faire.
+    /// The original refused it (non-zero exit, response outside 2xx or absent): it says nothing
+    /// about what the program must do.
     Refused,
-    /// Un cas enregistré a la même entrée.
+    /// A recorded case has the same entry.
     Recorded,
-    /// Le registre la lit: une commande ou une route que l'original déclare. `gains` sont les
-    /// obligations sans cas qu'un cas de cette entrée ferait passer à `matched`.
+    /// The registry reads it: a command or a route the original declares. `gains` are the
+    /// obligations without a case that a case of this entry would move to `matched`.
     Explained { by: String, gains: Vec<String> },
-    /// Ni enregistrée ni expliquée: servie par l'original, que rien de ce qu'on a lu ne couvre.
+    /// Neither recorded nor explained: served by the original, and nothing that was read covers it.
     Outside { why: String },
 }
 
-/// Une entrée du journal et ce qu'on en a conclu.
+/// A journal entry and what was concluded about it.
 #[derive(Clone, Debug)]
 pub(crate) struct Judged {
     pub id: String,
@@ -35,21 +36,22 @@ pub(crate) struct Judged {
 }
 
 impl Judged {
-    /// Bloque-t-elle, tant qu'aucune levée ne la couvre? Seule une entrée hors du registre bloque.
+    /// Does it block, as long as no waiver covers it? Only an entry outside the registry blocks.
     pub fn blocks(&self) -> bool {
         matches!(self.class, Class::Outside { .. })
     }
 
-    /// Le nom du cas que `--inputs` lui donne.
+    /// The name of the case that `--inputs` gives it.
     pub fn case_name(&self) -> String {
         format!("fallback-{}", self.entry.digest())
     }
 }
 
-/// Juge chaque entrée. `journal` dit d'où elles viennent: celles d'un journal que l'original a
-/// refusées sont comptées sans bloquer; celles du fichier rangé (`stored`) ne passent pas par ce
-/// refus, parce qu'une main a pu y écrire n'importe quel statut et qu'on ne lève pas à la place de
-/// la personne. `uncovered` sont les obligations sans cas, pour calculer ce qu'un cas gagnerait.
+/// Judges each entry. `journal` says where they come from: those of a journal that the original
+/// refused are counted without blocking; those of the stored file (`stored`) do not go through
+/// this refusal, because a hand may have written any status there and nothing is waived in the
+/// person's place. `uncovered` are the obligations without a case, to compute what a case would
+/// gain.
 pub(crate) fn judge(
     lens: &Lens,
     ledger: &Ledger,
@@ -82,7 +84,7 @@ pub(crate) fn judge(
                 method: method.clone(),
                 target: path.clone(),
             }),
-            // Jamais expliquées (voir `class_of`): rien à sonder.
+            // Never explained (see `class_of`): nothing to probe.
             Identity::Skipped { .. } | Identity::Truncated { .. } => {}
         }
     }
@@ -105,8 +107,8 @@ pub(crate) fn judge(
 }
 
 fn class_of(lens: &Lens, entry: &Entry, journal: bool) -> Class {
-    // Ce dont on ne sait que la taille n'est ni refusé par l'original (on ne sait pas ce qu'il a
-    // répondu), ni enregistré, ni expliqué: dehors, et seule une levée le couvre.
+    // What is known only by its size is neither refused by the original (what it answered is
+    // unknown), nor recorded, nor explained: outside, and only a waiver covers it.
     match &entry.identity {
         Identity::Skipped { bytes, .. } => {
             return Class::Outside {

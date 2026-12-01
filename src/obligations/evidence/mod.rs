@@ -1,20 +1,20 @@
-//! Les preuves: pour chaque obligation du registre, les cas enregistrés qui l'exercent.
+//! The evidence: for each obligation of the registry, the recorded cases that exercise it.
 //!
-//! Tout se lit dans des fichiers, rien ne s'exécute. Le sens dangereux est un faux « couvert »:
-//! dans le doute, l'obligation reste `uncovered`, avec une note qui dit pourquoi et un cas
-//! candidat à enregistrer. Rien ne bloque encore (`lift` et `gate` sont une autre étape).
+//! Everything is read from files, nothing is run. The dangerous direction is a false "covered":
+//! when in doubt, the obligation stays `uncovered`, with a note that says why and a candidate
+//! case to record. Nothing blocks yet (`lift` and `gate` are another step).
 //!
-//! Trois états. `matched`: une règle automatique a lu le lien dans les fichiers (son nom est
-//! dans `rule`). `declared`: une personne a lié des cas dans `rust/obligations-bindings.toml`.
-//! `uncovered`: aucun des deux.
+//! Three states. `matched`: an automatic rule read the link in the files (its name is in
+//! `rule`). `declared`: a person bound cases in `rust/obligations-bindings.toml`. `uncovered`:
+//! neither.
 //!
-//! Les règles automatiques, en une ligne chacune (le détail est en tête de chaque module):
-//! `cli-command` (les premiers mots de `args`, à partir de `args[0]`), `cli-flag` (écrit là où il
-//! ne peut pas être la valeur d'une option), `cli-env` (valeur non vide), `http-route` (réponse
-//! 2xx, seule route possible), `http-port`, `unit-fn`, `unit-class`, `unit-method` et
-//! `error-message` (message et type égaux, pas inclus). Un cas qui affiche l'aide ou la version
-//! n'exerce rien. Seuls les fichiers dont une règle se sert sont ouverts, et seulement s'ils
-//! restent sous la racine une fois leurs liens résolus; ce qui est refusé est listé.
+//! The automatic rules, one line each (the detail is at the top of each module):
+//! `cli-command` (the first words of `args`, starting at `args[0]`), `cli-flag` (written where it
+//! cannot be the value of an option), `cli-env` (non-empty value), `http-route` (2xx answer,
+//! only possible route), `http-port`, `unit-fn`, `unit-class`, `unit-method` and
+//! `error-message` (message and type equal, not included). A case that prints help or the
+//! version exercises nothing. Only the files a rule uses are opened, and only if they stay under
+//! the root once their links are resolved; what is refused is listed.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -38,24 +38,24 @@ pub(crate) use lens::{CliProbe, Digest, HttpProbe, Lens};
 pub(crate) use sources::{Opened, OpenedBytes, Sources, list, open, open_bytes, parse_cases};
 pub(crate) use unit::exports_without_case;
 
-/// Version du format des preuves.
+/// Version of the evidence format.
 pub const EVIDENCE_SCHEMA: &str = "rust-anything/evidence@1";
-/// Où `--write` range les preuves, depuis la racine du dépôt.
+/// Where `--write` puts the evidence, from the repository root.
 pub const EVIDENCE_FILE: &str = "rust/OBLIGATIONS.evidence.json";
-/// Le fichier des liaisons déclarées, depuis la racine du dépôt.
+/// The file of declared bindings, from the repository root.
 pub const BINDINGS_FILE: &str = "rust/obligations-bindings.toml";
 
-/// Nombre maximal de cas cités par obligation; `case_count` donne le total.
+/// Maximum number of cases cited per obligation; `case_count` gives the total.
 const SHOWN_CASES: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Link {
-    /// Une règle automatique a lié des cas.
+    /// An automatic rule bound cases.
     Matched,
-    /// Une personne a lié des cas.
+    /// A person bound cases.
     Declared,
-    /// Aucun cas lié.
+    /// No case bound.
     Uncovered,
 }
 
@@ -64,16 +64,16 @@ pub struct Entry {
     pub id: String,
     pub family: Family,
     pub state: Link,
-    /// La règle qui a lié les cas, ou `binding`.
+    /// The rule that bound the cases, or `binding`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
-    /// Au plus cinq références, triées: `cli:<nom>`, `http:<nom>`, `unit:<crate>:<ligne>`.
+    /// At most five references, sorted: `cli:<name>`, `http:<name>`, `unit:<crate>:<line>`.
     pub cases: Vec<String>,
     pub case_count: usize,
-    /// Pourquoi l'obligation n'a pas de cas, quand une règle a regardé.
+    /// Why the obligation has no case, when a rule looked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// Une ligne `--inputs` qui enregistrerait un cas pour l'obligation.
+    /// An `--inputs` line that would record a case for the obligation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate: Option<String>,
 }
@@ -94,14 +94,14 @@ pub struct UnitSource {
     pub cases: usize,
 }
 
-/// Ce que l'on a lu pour établir les preuves.
+/// What was read to build the evidence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceSources {
     pub cli_cases: usize,
     pub http_cases: usize,
     pub units: Vec<UnitSource>,
-    /// Ce qu'on n'a pas ouvert (`chemin: raison`): un lien qui sort du dépôt, un fichier qui n'en
-    /// est pas un.
+    /// What was not opened (`path: reason`): a link that leaves the repository, a file that is
+    /// not a regular file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
 }
@@ -114,7 +114,7 @@ pub struct Evidence {
     pub entries: Vec<Entry>,
 }
 
-/// Ce qu'une règle conclut d'une obligation.
+/// What a rule concludes about an obligation.
 pub(super) struct Verdict {
     pub rule: Option<&'static str>,
     pub cases: BTreeSet<String>,
@@ -123,7 +123,7 @@ pub(super) struct Verdict {
 }
 
 impl Verdict {
-    /// Une règle a lié ces cas; il y en a au moins un.
+    /// A rule bound these cases; there is at least one.
     pub fn matched(rule: &'static str, cases: BTreeSet<String>) -> Self {
         debug_assert!(!cases.is_empty());
         Self {
@@ -148,7 +148,7 @@ impl Verdict {
     }
 }
 
-/// Le fichier d'une obligation: ce qui précède le dernier `:` de son site.
+/// The file of an obligation: what comes before the last `:` of its site.
 pub(super) fn file_of(o: &Obligation) -> String {
     o.site
         .rsplit_once(':')
@@ -156,7 +156,7 @@ pub(super) fn file_of(o: &Obligation) -> String {
         .to_string()
 }
 
-/// Les trois premiers cas d'un ensemble, pour une note.
+/// The first three cases of a set, for a note.
 pub(super) fn cite(cases: &BTreeSet<String>) -> String {
     let shown: Vec<&str> = cases.iter().take(3).map(String::as_str).collect();
     let more = cases.len().saturating_sub(shown.len());
@@ -168,8 +168,8 @@ pub(super) fn cite(cases: &BTreeSet<String>) -> String {
     }
 }
 
-/// Les preuves des obligations de `ledger` dans le dépôt `root`. Un dossier de cas absent donne
-/// zéro cas, pas une erreur; un fichier de liaisons faux est une erreur.
+/// The evidence for the obligations of `ledger` in the repository `root`. A missing cases folder
+/// gives zero cases, not an error; a faulty bindings file is an error.
 pub fn evidence(root: &Path, ledger: &Ledger) -> Result<Evidence> {
     let root = root
         .canonical()
@@ -220,7 +220,7 @@ pub fn evidence(root: &Path, ledger: &Ledger) -> Result<Evidence> {
     })
 }
 
-/// Une variable d'environnement se lit dans les cas de CLI; `PORT` aussi dans ceux du serveur.
+/// An environment variable is read in the CLI cases; `PORT` also in the server's.
 fn env(cli: &cli::Index, http: &routes::Index, o: &Obligation) -> Verdict {
     let from_cli = cli.env(o);
     if o.name != "PORT" {
@@ -309,8 +309,8 @@ fn totals(family: Family, entries: &[Entry]) -> FamilyTotals {
     }
 }
 
-/// Écrit les preuves dans `rust/OBLIGATIONS.evidence.json` du dépôt `root` (JSON indenté, retour à
-/// la ligne final) et rend le chemin écrit.
+/// Writes the evidence to `rust/OBLIGATIONS.evidence.json` of the repository `root` (indented
+/// JSON, final newline) and returns the path written.
 pub fn write_evidence(root: &Path, evidence: &Evidence) -> Result<PathBuf> {
     let root = root
         .canonical()
@@ -326,14 +326,14 @@ pub fn write_evidence(root: &Path, evidence: &Evidence) -> Result<PathBuf> {
 }
 
 impl Evidence {
-    /// Les obligations sans cas, dans l'ordre du registre.
+    /// The obligations without a case, in the registry's order.
     pub fn uncovered(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().filter(|e| e.state == Link::Uncovered)
     }
 }
 
-/// Le rapport pour un humain: une ligne par famille, puis les obligations sans cas avec leur note
-/// et leur cas candidat.
+/// The report for a human: one line per family, then the obligations without a case with their
+/// note and their candidate case.
 pub fn evidence_text(evidence: &Evidence) -> String {
     let mut out = String::new();
     let _ = render(&mut out, evidence);
@@ -392,9 +392,9 @@ fn render(out: &mut String, evidence: &Evidence) -> std::fmt::Result {
     )
 }
 
-/// Le bloc que `app record` affiche après un enregistrement: combien d'obligations n'ont pas de
-/// cas, les premières, et où trouver les candidats. Une ligne de note quand le registre ou les
-/// liaisons ne se lisent pas: l'enregistrement reste un succès.
+/// The block `app record` prints after a recording: how many obligations have no case, the
+/// first ones, and where to find the candidates. One note line when the registry or the
+/// bindings cannot be read: the recording is still a success.
 pub fn after_record(repo: &Path) -> String {
     const FIRST: usize = 10;
     let built = super::ledger(repo, None).and_then(|ledger| evidence(repo, &ledger));
@@ -426,7 +426,7 @@ pub fn after_record(repo: &Path) -> String {
     }
 }
 
-/// Les familles d'un résumé, pour les tests.
+/// The families of a summary, for the tests.
 #[cfg(test)]
 fn by_family(
     evidence: &Evidence,

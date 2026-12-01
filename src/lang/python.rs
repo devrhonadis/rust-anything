@@ -1359,8 +1359,8 @@ pub(crate) fn mentions_all(node: Node, source: &str) -> bool {
     mentions_all_checked(node, source).unwrap_or(true)
 }
 
-/// Comme `mentions_all`, mais `None` quand l'arbre est trop profond pour être lu jusqu'au bout:
-/// l'appelant qui veut une raison exacte distingue ce cas d'un vrai `__all__` construit.
+/// Like `mentions_all`, but `None` when the tree is too deep to be read to the end: a caller
+/// that wants an exact reason tells this case apart from a truly built `__all__`.
 pub(crate) fn mentions_all_checked(node: Node, source: &str) -> Option<bool> {
     mentions_all_at(node, source, 0)
 }

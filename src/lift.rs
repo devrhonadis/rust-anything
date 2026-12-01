@@ -142,12 +142,12 @@ pub(crate) fn obligation_blockers(repo: &Path, shown: &str) -> Vec<String> {
     }
 }
 
-/// Le début de la ligne qui dit que les obligations n'ont pas pu être lues.
+/// The start of the line that says the obligations could not be read.
 pub const OBLIGATIONS_UNCHECKED: &str = "the obligations could not be checked: ";
 
-/// Cette ligne de blocage vient-elle du registre d'obligations (une phrase de `lift_blockers` ou la
-/// lecture qui a échoué)? Le serveur MCP s'en sert pour renvoyer vers `obligations --check`; les
-/// deux textes sont ceux que ce module écrit, pas des copies.
+/// Whether this blocker line comes from the obligation registry (a sentence of `lift_blockers`
+/// or the read that failed). The MCP server uses it to point to `obligations --check`; the two
+/// texts are the ones this module writes, not copies.
 pub fn is_obligation_blocker(line: &str) -> bool {
     line.starts_with(OBLIGATIONS_UNCHECKED)
         || line.contains(crate::obligations::standing::LISTS_THEM_ALL)

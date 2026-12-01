@@ -1,12 +1,12 @@
-//! Le journal des décisions: `rust/DECISIONS.md`, où chaque `waive` et chaque `attest` laisse une
-//! section au format du projet (`## ADR-007: titre`, `Status`, `Context`, `Decision`,
-//! `Consequences`). Le numéro est le plus grand `## ADR-NNN` du fichier plus un, sans jamais
-//! renuméroter; une décision écrite à la main compte comme une autre.
+//! The decision journal: `rust/DECISIONS.md`, where every `waive` and every `attest` leaves a
+//! section in the project's format (`## ADR-007: title`, `Status`, `Context`, `Decision`,
+//! `Consequences`). The number is the largest `## ADR-NNN` of the file plus one, never
+//! renumbering; a decision written by hand counts like any other.
 //!
-//! Un titre est une ligne `## ADR-NNN` hors d'un bloc de code (``` ou ~~~): ce qu'un exemple cite
-//! dans un bloc n'est pas une décision. La section d'un ADR va de son titre au titre `## ` suivant,
-//! lui aussi hors d'un bloc de code; c'est elle que lit la vérification d'une décision (elle doit
-//! nommer ce qu'elle décide).
+//! A title is a `## ADR-NNN` line outside a code block (``` or ~~~): what an example cites in a
+//! block is not a decision. The section of an ADR runs from its title to the next `## ` title,
+//! also outside a code block; it is what the check of a decision reads (it must name what it
+//! decides).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -17,15 +17,15 @@ use regex::Regex;
 
 use super::super::evidence::{Opened, open};
 
-/// Le journal des décisions, depuis la racine du dépôt.
+/// The decision journal, from the repository root.
 pub const ADR_FILE: &str = "rust/DECISIONS.md";
 
-/// Un titre de décision: `## ADR-012: ...` ou `## ADR-012`, au début d'une ligne.
+/// A decision title: `## ADR-012: ...` or `## ADR-012`, at the start of a line.
 static TITLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^## (ADR-(\d+))(?:[:\s]|$)").expect("a valid pattern"));
 
-/// Le texte du journal sous la garde des fichiers du dépôt: absent donne `None`; un lien qui sort
-/// du dépôt, un dossier ou un fichier illisible est une erreur.
+/// The journal text under the repository's file guard: missing gives `None`; a link that leaves
+/// the repository, a folder or an unreadable file is an error.
 pub(super) fn read(root: &Path) -> Result<Option<String>> {
     match open(root, ADR_FILE) {
         Opened::Absent => Ok(None),
@@ -34,25 +34,25 @@ pub(super) fn read(root: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Une section titrée du journal.
+/// A titled section of the journal.
 struct Section {
     number: u64,
-    /// La ligne du titre, à partir de 1.
+    /// The line of the title, counting from 1.
     line: usize,
-    /// Le titre et tout ce qui suit jusqu'au titre `## ` suivant.
+    /// The title and everything after it up to the next `## ` title.
     text: String,
 }
 
-/// Les sections titrées d'un texte, dans l'ordre. Une ligne dans un bloc de code n'est ni un titre
-/// ni la fin d'une section.
+/// The titled sections of a text, in order. A line in a code block is neither a title nor the end
+/// of a section.
 pub(super) struct Journal {
     sections: Vec<Section>,
-    /// Le texte finit dans un bloc de code que rien ne ferme.
+    /// The text ends inside a code block that nothing closes.
     unclosed: bool,
 }
 
-/// Une ligne de barrière de bloc de code: son caractère, sa longueur et ce qui suit. Au plus trois
-/// espaces devant, sinon c'est un bloc indenté et non une barrière.
+/// A code block fence line: its character, its length and what follows. At most three spaces in
+/// front, otherwise it is an indented block and not a fence.
 fn fence(line: &str) -> Option<(char, usize, &str)> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
@@ -63,7 +63,7 @@ fn fence(line: &str) -> Option<(char, usize, &str)> {
     (run >= 3).then(|| (ch, run, &trimmed[run..]))
 }
 
-/// Ajoute `line` à la section en cours, quand il y en a une.
+/// Appends `line` to the current section, when there is one.
 fn append(sections: &mut [Section], current: bool, line: &str) {
     if let Some(last) = sections.last_mut().filter(|_| current) {
         last.text.push_str(line);
@@ -74,13 +74,13 @@ fn append(sections: &mut [Section], current: bool, line: &str) {
 impl Journal {
     pub(super) fn parse(text: &str) -> Self {
         let mut sections: Vec<Section> = Vec::new();
-        // La barrière ouverte: son caractère et sa longueur.
+        // The open fence: its character and its length.
         let mut open_fence: Option<(char, usize)> = None;
         let mut current = false;
         for (i, line) in text.lines().enumerate() {
             if let Some((ch, len)) = open_fence {
-                // Seule une barrière du même caractère, au moins aussi longue et sans rien
-                // derrière, ferme le bloc.
+                // Only a fence of the same character, at least as long and with nothing after
+                // it, closes the block.
                 if fence(line)
                     .is_some_and(|(c, n, rest)| c == ch && n >= len && rest.trim().is_empty())
                 {
@@ -96,7 +96,7 @@ impl Journal {
                 append(&mut sections, current, line);
                 continue;
             }
-            // Un titre de niveau 1 ferme aussi la section en cours.
+            // A level 1 title also closes the current section.
             if line == "#" || line.starts_with("# ") {
                 current = false;
                 continue;
@@ -121,9 +121,9 @@ impl Journal {
         }
     }
 
-    /// Les lignes des titres de `id`: vide si l'ADR n'est pas titré, deux ou plus s'il l'est deux
-    /// fois.
-    /// Les numéros se comparent par valeur: `ADR-007` et `ADR-0007` sont le même ADR.
+    /// The lines of the titles of `id`: empty if the ADR is not titled, two or more if it is
+    /// titled twice.
+    /// Numbers are compared by value: `ADR-007` and `ADR-0007` are the same ADR.
     pub(super) fn lines_of(&self, id: &str) -> Vec<usize> {
         let Some(number) = number_of(id) else {
             return Vec::new();
@@ -135,7 +135,7 @@ impl Journal {
             .collect()
     }
 
-    /// La section de `id`, quand un seul titre la porte (numéros comparés par valeur).
+    /// The section of `id`, when a single title carries it (numbers compared by value).
     pub(super) fn section(&self, id: &str) -> Option<&str> {
         let number = number_of(id)?;
         let mut found = self.sections.iter().filter(|s| s.number == number);
@@ -144,8 +144,8 @@ impl Journal {
     }
 }
 
-/// Le numéro d'un identifiant `ADR-NNN` (autant de chiffres qu'on veut), ou `None` si ce n'en est
-/// pas un. Un numéro trop grand pour tenir donne le même repli que dans `Journal::parse`.
+/// The number of an `ADR-NNN` id (as many digits as wanted), or `None` if it is not one. A number
+/// too large to fit gives the same fallback as in `Journal::parse`.
 fn number_of(id: &str) -> Option<u64> {
     let digits = id.strip_prefix("ADR-")?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -154,10 +154,10 @@ fn number_of(id: &str) -> Option<u64> {
     Some(digits.parse::<u64>().unwrap_or(u64::MAX))
 }
 
-/// Avant d'écrire: le journal composé, relu avec le lecteur, doit montrer le nouvel ADR une fois et
-/// le montrer nommant chaque chose que sa décision cite (la règle que la lecture des décisions
-/// applique). Sinon l'écriture produirait un ADR que sa propre lecture ne voit pas: erreur, et
-/// rien n'est écrit.
+/// Before writing: the composed journal, read back with the reader, must show the new ADR once
+/// and show it naming every thing its decision cites (the rule the reading of decisions
+/// applies). Otherwise the write would produce an ADR that its own reading does not see: an
+/// error, and nothing is written.
 pub(super) fn verify(
     existing: Option<&str>,
     composed: &str,
@@ -185,19 +185,19 @@ pub(super) fn verify(
     Ok(())
 }
 
-/// Le journal du dépôt `root` (absent donne un journal vide), sous la garde des fichiers.
+/// The journal of the repository `root` (missing gives an empty journal), under the file guard.
 pub(super) fn journal(root: &Path) -> Result<Journal> {
     Ok(Journal::parse(&read(root)?.unwrap_or_default()))
 }
 
-/// Une section nomme `thing` quand elle l'écrit entre accents graves: c'est ce qu'écrivent `waive`
-/// et `attest`, et la forme qui ne se confond pas avec un identifiant plus long.
+/// A section names `thing` when it writes it between backticks: that is what `waive` and
+/// `attest` write, and the form that is not confused with a longer id.
 pub(super) fn names(section: &str, thing: &str) -> bool {
     section.contains(&format!("`{thing}`"))
 }
 
-/// Le prochain identifiant: le plus grand numéro des titres plus un, sur trois chiffres au moins.
-/// Un numéro titré deux fois ne change rien: le nouveau est toujours au-delà du plus grand.
+/// The next id: the largest title number plus one, on at least three digits. A number titled
+/// twice changes nothing: the new one is always beyond the largest.
 pub(super) fn next_id(text: Option<&str>) -> String {
     let largest = Journal::parse(text.unwrap_or_default())
         .sections
@@ -208,7 +208,7 @@ pub(super) fn next_id(text: Option<&str>) -> String {
     format!("ADR-{:03}", largest.saturating_add(1))
 }
 
-/// Ce qu'une section raconte; chaque champ est une ou plusieurs lignes.
+/// What a section says; each field is one or more lines.
 pub(super) struct Record<'a> {
     pub title: &'a str,
     pub context: &'a str,
@@ -216,8 +216,8 @@ pub(super) struct Record<'a> {
     pub consequences: &'a str,
 }
 
-/// Le journal une fois la section ajoutée. Un journal absent commence par un titre; la section
-/// suit toujours une ligne vide, quelle que soit la fin du texte existant.
+/// The journal once the section is added. A missing journal starts with a title; the section
+/// always follows a blank line, whatever the end of the existing text.
 pub(super) fn with_section(existing: Option<&str>, id: &str, date: &str, rec: &Record) -> String {
     let mut out = match existing {
         Some(text) => text.trim_end_matches('\n').to_string(),
@@ -230,7 +230,7 @@ pub(super) fn with_section(existing: Option<&str>, id: &str, date: &str, rec: &R
     out
 }
 
-/// La date du jour, en UTC, au format `AAAA-MM-JJ`.
+/// Today's date, in UTC, in the format `YYYY-MM-DD`.
 pub(super) fn today() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -238,14 +238,14 @@ pub(super) fn today() -> String {
     date_of(secs)
 }
 
-/// La date UTC de `secs` secondes après l'époque Unix.
+/// The UTC date `secs` seconds after the Unix epoch.
 pub(super) fn date_of(secs: u64) -> String {
     let (year, month, day) = civil_from_days(i64::try_from(secs / 86_400).unwrap_or(0));
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// Le calendrier grégorien d'un nombre de jours depuis le 1er janvier 1970 (l'algorithme de
-/// Howard Hinnant: des périodes de 400 ans, qui commencent en mars).
+/// The Gregorian calendar date of a number of days since 1 January 1970 (Howard Hinnant's
+/// algorithm: 400-year periods that start in March).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -264,7 +264,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
-/// Une date écrite `AAAA-MM-JJ` qui existe au calendrier (les années bissextiles comprises).
+/// A date written `YYYY-MM-DD` that exists in the calendar (leap years included).
 pub(super) fn is_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     let [y, m, d] = parts[..] else {
@@ -296,13 +296,13 @@ mod tests {
         assert_eq!(date_of(0), "1970-01-01");
         assert_eq!(date_of(86_399), "1970-01-01");
         assert_eq!(date_of(86_400), "1970-01-02");
-        // Le jour bissextile, une fin d'année et le premier jour de la suivante.
+        // The leap day, a year end and the first day of the next year.
         assert_eq!(date_of(951_782_400), "2000-02-29");
         assert_eq!(date_of(1_704_067_199), "2023-12-31");
         assert_eq!(date_of(1_704_067_200), "2024-01-01");
         assert_eq!(date_of(1_709_164_800), "2024-02-29");
         assert_eq!(date_of(1_709_251_200), "2024-03-01");
-        // Le jour où ce module a été écrit.
+        // The day this module was written.
         assert_eq!(date_of(1_795_651_200), "2026-11-26");
     }
 
@@ -333,8 +333,7 @@ mod tests {
         assert_eq!(next_id(Some("# Decisions\n")), "ADR-001");
         let text = "# D\n\n## ADR-002: b\n\n## ADR-009: a\n\n## ADR-004: c\n";
         assert_eq!(next_id(Some(text)), "ADR-010");
-        // Quatre chiffres et un titre sans deux-points comptent; un titre plus profond ou une
-        // mention ne comptent pas.
+        // Four digits and a title without a colon count; a deeper title or a mention does not.
         let wide = "## ADR-0999: x\n## ADR-1000\n### ADR-5000: nested\ntext ## ADR-7000: inline\n";
         assert_eq!(next_id(Some(wide)), "ADR-1001");
     }
@@ -367,7 +366,7 @@ mod tests {
         assert!(journal.lines_of("ADR-009").is_empty());
         assert!(journal.lines_of("ADR-010").is_empty());
         assert_eq!(next_id(Some(text)), "ADR-003");
-        // Le bloc fait partie de la section où il est, et ne la ferme pas.
+        // The block is part of the section it is in, and does not close it.
         let first = journal.section("ADR-001").unwrap();
         assert!(first.contains("ADR-009: example"), "{first}");
         assert!(first.contains("ADR-010: tilde example"), "{first}");
@@ -376,18 +375,18 @@ mod tests {
 
     #[test]
     fn a_fence_closes_only_with_the_same_character_and_enough_of_it() {
-        // ```` ouvre; ``` ne ferme pas; ~~~ ne ferme pas; ```` ferme.
+        // ```` opens; ``` does not close; ~~~ does not close; ```` closes.
         let text = "````\n```\n## ADR-005: still code\n~~~\n````\n## ADR-006: real\n";
         let journal = Journal::parse(text);
         assert!(journal.lines_of("ADR-005").is_empty());
         assert_eq!(journal.lines_of("ADR-006"), [6]);
-        // Une barrière non fermée couvre la fin du texte.
+        // An unclosed fence covers the end of the text.
         let open = "## ADR-001: a\n```\n## ADR-002: b\n";
         assert!(Journal::parse(open).lines_of("ADR-002").is_empty());
-        // Un bloc indenté de quatre espaces n'est pas une barrière.
+        // A block indented by four spaces is not a fence.
         let indented = "    ```\n## ADR-003: c\n";
         assert_eq!(Journal::parse(indented).lines_of("ADR-003"), [2]);
-        // Une barrière à accents graves dont la ligne d'info en contient un n'en est pas une.
+        // A backtick fence whose info line holds a backtick is not a fence.
         let inline = "```a`b\n## ADR-004: d\n";
         assert_eq!(Journal::parse(inline).lines_of("ADR-004"), [2]);
     }
@@ -400,7 +399,7 @@ mod tests {
         let a = journal.section("ADR-001").unwrap();
         assert!(names(a, "x") && names(a, "y"), "{a}");
         assert!(!a.contains("not part"), "{a}");
-        // Un nom n'est nommé qu'en entier et entre accents graves.
+        // A name is named only in full and between backticks.
         assert!(!names("`export:a#fg`", "export:a#f"));
         assert!(!names("export:a#f", "export:a#f"));
     }
@@ -423,8 +422,7 @@ mod tests {
         assert!(
             second.contains("\n\n## ADR-002: Waive 2 obligations\nStatus: accepted (2026-11-27)\n")
         );
-        // Un texte sans retour à la ligne final, ou avec plusieurs, reçoit quand même une ligne
-        // vide.
+        // A text with no final newline, or with several, still gets a blank line.
         let loose = with_section(Some("# Mine\n\nnotes"), "ADR-001", "2026-11-26", &rec);
         assert!(loose.starts_with("# Mine\n\nnotes\n\n## ADR-001:"));
         let many = with_section(Some("# Mine\n\n\n\n"), "ADR-001", "2026-11-26", &rec);
@@ -435,17 +433,17 @@ mod tests {
     fn adr_numbers_are_compared_by_value_not_by_text() {
         let text = "## ADR-007: a\n`x`\n\n## ADR-0007: b\n`y`\n";
         let journal = Journal::parse(text);
-        // Le même numéro, titré deux fois, quelle que soit l'écriture de celui qui le cite.
+        // The same number, titled twice, however the one citing it writes it.
         for cited in ["ADR-007", "ADR-0007", "ADR-7"] {
             assert_eq!(journal.lines_of(cited), [1, 4], "{cited}");
             assert!(journal.section(cited).is_none(), "{cited}");
         }
-        // Un seul titre: `ADR-7` et `ADR-007` le désignent tous deux.
+        // A single title: `ADR-7` and `ADR-007` both designate it.
         let one = Journal::parse("## ADR-007: a\n`x`\n");
         assert_eq!(one.lines_of("ADR-7"), [1]);
         assert!(one.section("ADR-0007").is_some());
         assert!(one.lines_of("ADR-8").is_empty());
-        // Ce qui n'est pas un identifiant d'ADR ne désigne rien.
+        // What is not an ADR id designates nothing.
         for odd in ["", "ADR-", "ADR-x", "adr-7", "ADR-7a", " ADR-7"] {
             assert!(one.lines_of(odd).is_empty(), "{odd:?}");
         }
@@ -477,7 +475,7 @@ mod tests {
             let composed = with_section(existing, &id, "2026-11-26", &rec);
             (id, composed)
         };
-        // Un bloc non fermé: l'ADR tomberait dedans.
+        // An unclosed block: the ADR would fall inside it.
         let open = "# D\n\n```md\n## ADR-001: example\n";
         let (id, composed) = compose(Some(open));
         let err = verify(Some(open), &composed, &id, &[])
@@ -487,15 +485,15 @@ mod tests {
             err.contains("not closed") && err.contains("nothing was written"),
             "{err}"
         );
-        // Un journal sain: l'ADR est vu, une fois.
+        // A sound journal: the ADR is seen, once.
         let (id, composed) = compose(Some("# D\n"));
         verify(Some("# D\n"), &composed, &id, &[]).unwrap();
-        // Une chose que la décision cite et que la section ne nomme pas: refusé.
+        // A thing the decision cites and the section does not name: refused.
         let err = verify(Some("# D\n"), &composed, &id, &["absent"])
             .unwrap_err()
             .to_string();
         assert!(err.contains("would not name"), "{err}");
-        // Un journal absent: il commence par son titre, et l'ADR y est vu.
+        // A missing journal: it starts with its title, and the ADR is seen in it.
         let (id, composed) = compose(None);
         verify(None, &composed, &id, &[]).unwrap();
     }

@@ -1,5 +1,5 @@
-//! Le texte que les deux front doors écrivent, inclus tel quel (`include!`) et relu par le lecteur
-//! strict: une ligne que le front door écrit et que le lecteur refuse serait un journal inutilisable.
+//! The text both front doors write, included as is (`include!`) and read back by the strict
+//! reader: a line the front door writes and the reader refuses would be an unusable journal.
 
 use std::ffi::OsString;
 
@@ -7,7 +7,7 @@ use super::entry::{Identity, read, writer};
 use crate::front_door::AppKind;
 use crate::obligations::standing::fnv16;
 
-/// Les arguments d'une ligne écrite puis relue.
+/// The arguments of a line written then read back.
 fn round_trip(args: &[&str]) -> Vec<String> {
     let os: Vec<OsString> = args.iter().map(OsString::from).collect();
     let line = writer::cli_line(&os, None, 0);
@@ -76,7 +76,7 @@ fn a_stdin_is_a_length_and_a_digest_never_its_content() {
     let d = stdin.as_ref().expect("a stdin digest");
     assert_eq!(d.bytes, secret.len() as u64);
     assert_eq!(d.fnv, fnv16(secret));
-    // Un stdin vide est un stdin: la longueur 0 et l'empreinte de rien.
+    // An empty stdin is a stdin: length 0 and the fingerprint of nothing.
     let empty = writer::cli_line(&os, Some(b""), 0);
     assert!(empty.contains("\"stdin_bytes\":0"), "{empty}");
 }
@@ -127,12 +127,12 @@ fn a_line_longer_than_the_bound_becomes_a_skipped_line_the_reader_counts() {
     assert!(r.faults.is_empty(), "{:?}", r.faults);
     assert_eq!((r.entries.len(), r.skipped), (1, 1));
     assert!(r.entries[0].1.is_unreadable());
-    // Une ligne de la taille permise passe.
+    // A line of the allowed size goes through.
     let fits = "x".repeat(60 * 1024);
     let line = writer::cli_line(&[OsString::from(&fits)], None, 0);
     assert!(line.len() > 60 * 1024, "{}", line.len());
     assert_eq!(read(&line, "j", AppKind::Cli).entries.len(), 1);
-    // Un chemin qui ne commence pas par `/` (la forme `*`) n'est pas une entrée.
+    // A path that does not start with `/` (the `*` form) is not an entry.
     let line = writer::http_line("OPTIONS", "*", b"", Some(200));
     assert!(line.contains("\"skipped\""), "{line}");
 }
@@ -161,11 +161,11 @@ fn an_argument_that_is_not_utf8_is_marked_lossy() {
 
 #[test]
 fn the_variable_the_writer_reads_is_the_one_the_commands_set() {
-    // Le nom que le front door lit et celui que `app replay` pose ou retire ne font qu'un.
+    // The name the front door reads and the one `app replay` sets or removes are the same.
     assert_eq!(writer::ENV, crate::app::JOURNAL_ENV);
 }
 
-/// Une ligne que le lecteur de `obligations fallbacks` lit sans faute, ou la raison du refus.
+/// A line the `obligations fallbacks` reader reads without a fault, or the reason for refusal.
 fn accepted(line: &str, app: AppKind) -> Result<usize, String> {
     let r = read(line, "j", app);
     if r.faults.is_empty() {
@@ -178,13 +178,13 @@ fn accepted(line: &str, app: AppKind) -> Result<usize, String> {
 #[test]
 fn every_line_the_writer_can_produce_at_its_bounds_is_read_by_the_reader() {
     let os = |text: &str| vec![OsString::from(text)];
-    // Codes de sortie: les deux bornes d'un octet.
+    // Exit codes: both bounds of a byte.
     for status in [0u8, 1, 127, 255] {
         let line = writer::cli_line(&os("a"), None, status);
         assert_eq!(accepted(&line, AppKind::Cli), Ok(1), "{line}");
     }
-    // Statuts HTTP: ceux que hyper accepte (100 a 999) sont tous écrits et tous lus, les autres
-    // sont écrits comme « pas de réponse ».
+    // HTTP statuses: those hyper accepts (100 to 999) are all written and all read, the others
+    // are written as "no answer".
     for status in [0u16, 99, 100, 101, 200, 599, 600, 998, 999, 1000, u16::MAX] {
         let line = writer::http_line("GET", "/a", b"", Some(status));
         assert_eq!(accepted(&line, AppKind::Http), Ok(1), "{status}: {line}");
@@ -194,7 +194,7 @@ fn every_line_the_writer_can_produce_at_its_bounds_is_read_by_the_reader() {
             .then_some(status);
         assert_eq!(r.entries[0].1.status, expected, "{status}: {line}");
     }
-    // Un chemin sans `/`, un corps, un stdin vide.
+    // A path without `/`, a body, an empty stdin.
     for path in ["*", "", "a", "http://x/"] {
         let line = writer::http_line("OPTIONS", path, b"", Some(200));
         assert_eq!(accepted(&line, AppKind::Http), Ok(1), "{path}: {line}");
@@ -216,7 +216,7 @@ fn a_line_of_exactly_the_bound_is_written_and_read_and_one_byte_more_is_skipped(
     let line = writer::cli_line(&os_one(&over), None, 0);
     assert!(line.contains("\"kind\":\"skipped\""), "{line}");
     assert_eq!(accepted(&line, AppKind::Cli), Ok(1));
-    // Même chose pour une requête.
+    // The same for a request.
     let base = writer::http_line("GET", "/", b"", Some(200)).len();
     let path = format!("/{}", "y".repeat(writer::MAX_LINE - base));
     assert_eq!(
@@ -233,7 +233,7 @@ fn os_one(text: &str) -> Vec<OsString> {
 
 #[test]
 fn the_reader_refuses_a_line_longer_than_the_bound_the_writer_keeps_to() {
-    // Une ligne bien formée mais d'un octet de trop: aucun front door n'en écrit.
+    // A well-formed line but one byte too long: no front door writes one.
     let base = writer::cli_line(&os_one(""), None, 0).len();
     let over = "x".repeat(writer::MAX_LINE - base + 1);
     let line = format!("{{\"v\":1,\"kind\":\"cli\",\"args\":[\"{over}\"],\"status\":0}}");
@@ -262,8 +262,8 @@ fn the_reader_refuses_the_statuses_the_writer_never_writes() {
 
 #[cfg(unix)]
 mod files {
-    //! Ce que `append_to` fait d'un chemin: il n'ouvre qu'un fichier ordinaire, ne touche pas à ce que
-    //! le programme imprime, et crée en 0600.
+    //! What `append_to` does with a path: it opens only a regular file, does not touch what the
+    //! program prints, and creates with mode 0600.
 
     use std::ffi::OsStr;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -283,7 +283,7 @@ mod files {
         dir
     }
 
-    /// Lance `append_to` sur un autre fil: un chemin qui bloquerait ne bloque pas le test.
+    /// Runs `append_to` on another thread: a path that would block does not block the test.
     fn append_within(path: &std::path::Path, line: &str, limit: Duration) -> bool {
         let (tx, rx) = mpsc::channel();
         let (path, line) = (path.to_path_buf(), line.to_string());
@@ -333,7 +333,7 @@ mod files {
         if !made {
             return;
         }
-        // Sans lecteur, ouvrir le tube en écriture bloquerait: l'appel doit rendre la main.
+        // Without a reader, opening the pipe for writing would block: the call must return.
         assert!(
             append_within(&path, "line", Duration::from_secs(10)),
             "append_to blocked on a named pipe"
@@ -363,8 +363,8 @@ mod files {
 
 #[test]
 fn a_skipped_line_carries_the_digest_of_what_was_not_written_and_the_reader_tells_them_apart() {
-    // Une requête sans `/` initial: ce qui n'est pas écrit est le chemin, dont l'empreinte est
-    // recalculée ici sans passer par l'écrivain.
+    // A request without a leading `/`: what is not written is the path, whose fingerprint is
+    // recomputed here without going through the writer.
     let line = writer::http_line("OPTIONS", "*", b"", Some(200));
     assert_eq!(
         line,
@@ -373,7 +373,7 @@ fn a_skipped_line_carries_the_digest_of_what_was_not_written_and_the_reader_tell
             fnv16(b"*")
         )
     );
-    // Deux chemins de même taille: deux entrées; le même deux fois: une seule.
+    // Two paths of the same size: two entries; the same one twice: a single one.
     let a = writer::http_line("GET", "a", b"", None);
     let b = writer::http_line("GET", "b", b"", None);
     assert_ne!(a, b);
@@ -385,7 +385,7 @@ fn a_skipped_line_carries_the_digest_of_what_was_not_written_and_the_reader_tell
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 2, "{ids:?}");
-    // Deux lignes trop longues de même taille et de contenus différents.
+    // Two lines too long, of the same size and different contents.
     let base = writer::cli_line(&os_one(""), None, 0).len();
     let n = writer::MAX_LINE - base + 1;
     let x = writer::cli_line(&os_one(&"x".repeat(n)), None, 0);

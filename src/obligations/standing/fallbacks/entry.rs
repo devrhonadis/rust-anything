@@ -1,11 +1,11 @@
-//! Une ligne du journal des fallbacks, et le lecteur strict qui la lit.
+//! One line of the fallbacks journal, and the strict reader that reads it.
 //!
-//! Le même lecteur sert le journal que le front door écrit et le fichier que `--write` range
-//! (`rust/obligations-fallbacks.jsonl`): une ligne qu'il ne comprend pas est une faute, jamais une
-//! ligne ignorée. Toutes les fautes sont listées d'un coup, avec `fichier:ligne`, et rien n'est
-//! appliqué s'il y en a une: une entrée mal lue ferait passer pour absent ce qui bloque.
+//! The same reader serves the journal the front door writes and the file `--write` stores
+//! (`rust/obligations-fallbacks.jsonl`): a line it does not understand is a fault, never an
+//! ignored line. All faults are listed at once, with `file:line`, and nothing is applied if
+//! there is one: a badly read entry would make what blocks look absent.
 //!
-//! La forme est celle de `front_door_journal.rs.in`, qui l'écrit à la main:
+//! The shape is the one in `front_door_journal.rs.in`, which writes it by hand:
 //!
 //! ```text
 //! {"v":1,"kind":"cli","args":["build","--out","d"],"status":0}
@@ -23,47 +23,48 @@ use crate::front_door::AppKind;
 use crate::obligations::evidence::Digest;
 use crate::obligations::standing::fnv16;
 
-/// Le texte que le front door écrit, inclus tel quel: le lecteur en prend ses bornes (taille d'une
-/// ligne, d'un journal, statuts), aucune valeur n'est recopiée.
+/// The text the front door writes, included as is: the reader takes its bounds from it (size of
+/// a line, of a journal, statuses), no value is copied.
 #[allow(dead_code, unused_imports)]
 pub(crate) mod writer {
     include!("../../../front_door_journal.rs.in");
 }
 
-/// Ce qui identifie une entrée: ce que le front door a rendu à l'original, sans le statut.
+/// What identifies an entry: what the front door handed back to the original, without the status.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Identity {
     Cli {
         args: Vec<String>,
-        /// Un argument n'est pas de l'UTF-8: `args` vient de `to_string_lossy` et ne dit pas quoi.
+        /// An argument is not UTF-8: `args` comes from `to_string_lossy` and does not say which.
         lossy: bool,
         stdin: Option<Digest>,
     },
     Http {
         method: String,
-        /// Le chemin et la requête, tels que le serveur les a reçus.
+        /// The path and the query, as the server received them.
         path: String,
         body: Option<Digest>,
     },
-    /// Un repli trop long pour être écrit (ou une requête sans chemin): on n'en sait que la taille.
-    /// Jamais enregistré ni expliqué, seule une levée le couvre.
+    /// A fallback too long to be written (or a request without a path): only its size is known.
+    /// Never recorded nor explained, only a waiver covers it.
     Skipped { bytes: u64, fnv: String },
-    /// Un journal qui a atteint sa borne: les replis suivants n'ont pas été écrits. L'identité est
-    /// la taille lue. Même sort que `Skipped`.
+    /// A journal that reached its bound: the following fallbacks were not written. The identity
+    /// is the size read. Same fate as `Skipped`.
     Truncated { bytes: u64, fnv: String },
 }
 
-/// Une entrée distincte du journal, avec ce que l'original a répondu.
+/// A distinct entry of the journal, with what the original answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub identity: Identity,
-    /// Le code rendu (CLI) ou le statut de la réponse (HTTP, absent si l'original n'a pas répondu).
+    /// The code returned (CLI) or the status of the response (HTTP, absent if the original did
+    /// not answer).
     pub status: Option<u16>,
 }
 
 impl Entry {
-    /// L'original a-t-il servi l'entrée? Sortie 0, ou réponse 2xx. Autrement il l'a refusée, et
-    /// elle ne dit rien de ce que le programme doit faire.
+    /// Did the original serve the entry? Exit 0, or a 2xx response. Otherwise it refused it, and
+    /// it says nothing about what the program must do.
     pub fn served(&self) -> bool {
         match (&self.identity, self.status) {
             (Identity::Cli { .. }, Some(code)) => code == 0,
@@ -73,7 +74,7 @@ impl Entry {
         }
     }
 
-    /// `cli`, `http`, `skipped` ou `truncated`: le genre de la ligne.
+    /// `cli`, `http`, `skipped` or `truncated`: the kind of the line.
     pub fn kind_name(&self) -> &'static str {
         match self.identity {
             Identity::Cli { .. } => "cli",
@@ -83,7 +84,7 @@ impl Entry {
         }
     }
 
-    /// Une entrée dont on ne sait rien (trop longue, ou après la fin d'un journal plein).
+    /// An entry nothing is known about (too long, or after the end of a full journal).
     pub fn is_unreadable(&self) -> bool {
         matches!(
             self.identity,
@@ -91,8 +92,8 @@ impl Entry {
         )
     }
 
-    /// `fallback:cli#<16 hex>` ou `fallback:http#<16 hex>`: l'empreinte FNV-1a d'une forme
-    /// canonique de l'identité (le statut n'en fait pas partie).
+    /// `fallback:cli#<16 hex>` or `fallback:http#<16 hex>`: the FNV-1a fingerprint of a
+    /// canonical form of the identity (the status is not part of it).
     pub fn id(&self) -> String {
         let (kind, canonical) = match &self.identity {
             Identity::Cli { args, lossy, stdin } => (
@@ -122,7 +123,7 @@ impl Entry {
         )
     }
 
-    /// Les 16 chiffres de l'identifiant, pour nommer un cas.
+    /// The 16 digits of the id, to name a case.
     pub fn digest(&self) -> String {
         self.id()
             .rsplit_once('#')
@@ -130,7 +131,7 @@ impl Entry {
             .unwrap_or_default()
     }
 
-    /// Une ligne lisible: la ligne de commande ou la requête.
+    /// A readable line: the command line or the request.
     pub fn summary(&self) -> String {
         match &self.identity {
             Identity::Cli { args, .. } => {
@@ -147,7 +148,7 @@ impl Entry {
         }
     }
 
-    /// La ligne que `--write` range: l'identité et le statut seulement.
+    /// The line `--write` stores: the identity and the status only.
     pub fn stored_line(&self) -> String {
         let mut line = serde_json::Map::new();
         line.insert("v".into(), json!(1));
@@ -190,7 +191,7 @@ impl Entry {
     }
 }
 
-/// Un argument montré à une personne: entre guillemets s'il le faut pour qu'on le lise tel quel.
+/// An argument shown to a person: quoted when needed so that it reads as it is.
 fn shown(arg: &str) -> String {
     if !arg.is_empty()
         && arg
@@ -203,18 +204,18 @@ fn shown(arg: &str) -> String {
     }
 }
 
-/// Ce qu'une lecture du journal donne.
+/// What a reading of the journal gives.
 #[derive(Debug, Default)]
 pub(crate) struct Read {
-    /// Les entrées, dans l'ordre des lignes, avec leur numéro de ligne (à partir de 1).
+    /// The entries, in line order, with their line number (from 1).
     pub entries: Vec<(usize, Entry)>,
-    /// Les lignes `skipped` (trop longues pour être écrites) et la taille de la plus grande.
+    /// The `skipped` lines (too long to be written) and the size of the biggest.
     pub skipped: usize,
     pub faults: Vec<String>,
 }
 
-/// Les paires d'un objet JSON dans l'ordre, doublons compris: `serde_json::Value` garde la
-/// dernière valeur d'une clé écrite deux fois, et une ligne à deux voix cache une erreur.
+/// The pairs of a JSON object in order, duplicates included: `serde_json::Value` keeps the
+/// last value of a key written twice, and a line that speaks twice hides an error.
 struct Pairs(Vec<(String, Value)>);
 
 impl<'de> Deserialize<'de> for Pairs {
@@ -237,14 +238,14 @@ impl<'de> Deserialize<'de> for Pairs {
     }
 }
 
-/// Lit `text`, le contenu du fichier nommé `label`, pour une application de genre `app`. Une ligne
-/// d'un autre genre est une faute: elle n'a pas été écrite par le front door de cette application.
+/// Reads `text`, the content of the file named `label`, for an application of kind `app`. A line
+/// of another kind is a fault: it was not written by this application's front door.
 pub(crate) fn read(text: &str, label: &str, app: AppKind) -> Read {
     read_as(text, label, app, false)
 }
 
-/// Lit le fichier rangé par `--write`: comme un journal, et il accepte en plus la ligne `truncated`
-/// (un journal qui a atteint sa borne), que le front door n'écrit jamais.
+/// Reads the file stored by `--write`: like a journal, and it also accepts the `truncated` line
+/// (a journal that reached its bound), which the front door never writes.
 pub(crate) fn read_stored(text: &str, label: &str, app: AppKind) -> Read {
     read_as(text, label, app, true)
 }
@@ -330,8 +331,8 @@ fn line_of(
     }
     match (kind, app) {
         ("skipped" | "truncated", _) => {
-            // La taille ne suffit pas à identifier: sans l'empreinte de ce qui n'a pas été écrit, une
-            // levée couvrirait en silence tout autre repli de même taille.
+            // The size is not enough to identify: without the fingerprint of what was not
+            // written, a waiver would silently cover any other fallback of the same size.
             let Some(Digest { bytes, fnv }) = digest(&seen, "bytes", "fnv", faults) else {
                 if !seen.contains_key("bytes") && !seen.contains_key("fnv") {
                     faults.push(format!(
@@ -427,8 +428,8 @@ fn http_identity(seen: &BTreeMap<&str, &Value>, faults: &mut Vec<String>) -> Opt
     Some(Identity::Http { method, path, body })
 }
 
-/// La paire longueur et empreinte: les deux ou aucune, l'empreinte en 16 chiffres hexadécimaux
-/// minuscules.
+/// The length and fingerprint pair: both or neither, the fingerprint as 16 lowercase
+/// hexadecimal digits.
 fn digest(
     seen: &BTreeMap<&str, &Value>,
     bytes: &str,
@@ -496,8 +497,8 @@ fn status_of(seen: &BTreeMap<&str, &Value>, cli: bool, faults: &mut Vec<String>)
     }
 }
 
-/// Une entrée par identité, la meilleure réponse gardée: une entrée que l'original a servie une
-/// fois est servie, même si une autre fois il l'a refusée. Triées.
+/// One entry per identity, the best answer kept: an entry the original served once is served,
+/// even if another time it refused it. Sorted.
 pub(crate) fn merge(entries: impl IntoIterator<Item = Entry>) -> Vec<Entry> {
     let mut by: BTreeMap<Identity, Entry> = BTreeMap::new();
     for entry in entries {
@@ -520,9 +521,9 @@ pub(crate) fn merge(entries: impl IntoIterator<Item = Entry>) -> Vec<Entry> {
     by.into_values().collect()
 }
 
-/// Les identifiants que deux identités distinctes se partagent: l'identifiant est une empreinte de
-/// 64 bits, et deux entrées qui le partagent ne se lèveraient ni ne se compteraient séparément.
-/// `items` sont des paires (identifiant, identité); la même identité deux fois n'est pas une collision.
+/// The ids that two distinct identities share: the id is a 64-bit fingerprint, and two entries
+/// that share it could be neither waived nor counted separately. `items` are (id, identity)
+/// pairs; the same identity twice is not a collision.
 pub(crate) fn id_collisions<'a>(
     items: impl IntoIterator<Item = (String, &'a Identity)>,
 ) -> Vec<String> {
@@ -542,7 +543,7 @@ pub(crate) fn id_collisions<'a>(
     out
 }
 
-/// Les collisions d'identifiant entre ces entrées (voir `id_collisions`).
+/// The id collisions between these entries (see `id_collisions`).
 pub(crate) fn collisions(entries: &[Entry], id_of: &dyn Fn(&Entry) -> String) -> Vec<String> {
     id_collisions(entries.iter().map(|e| (id_of(e), &e.identity)))
 }

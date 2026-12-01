@@ -1,8 +1,8 @@
-//! Les routes écrites à la main: un gestionnaire qui compare le chemin de la requête à des
-//! littéraux (`if self.path == "/health"`, `environ["PATH_INFO"].startswith("/api")`).
+//! Routes written by hand: a handler that compares the request path to literals
+//! (`if self.path == "/health"`, `environ["PATH_INFO"].startswith("/api")`).
 //!
-//! Aucune route ne s'en déduit sans risque (la méthode, les préfixes, l'ordre des tests), mais le
-//! site existe: il est rangé dans `unresolved`, une fois par fonction.
+//! No route can be safely deduced from it (the method, the prefixes, the order of the tests), but
+//! the site exists: it is filed in `unresolved`, once per function.
 
 use std::collections::HashSet;
 
@@ -15,7 +15,7 @@ use crate::obligations::Family;
 
 const BY_HAND: &str = "the path is matched by hand";
 
-/// Les clés de l'environnement WSGI ou de la portée ASGI qui portent le chemin.
+/// The keys of the WSGI environment or the ASGI scope that hold the path.
 const PATH_KEYS: &[&str] = &[
     "PATH_INFO",
     "REQUEST_URI",
@@ -25,10 +25,10 @@ const PATH_KEYS: &[&str] = &[
     "raw_path",
 ];
 
-/// Les paramètres qui portent l'environnement WSGI ou la portée ASGI.
+/// The parameters that hold the WSGI environment or the ASGI scope.
 const REQUEST_PARAMS: &[&str] = &["environ", "env", "scope"];
 
-/// Les méthodes de chaîne et d'expression régulière qui comparent un chemin à un motif.
+/// The string and regular expression methods that compare a path to a pattern.
 const MATCHERS: &[&str] = &[
     "startswith",
     "endswith",
@@ -38,18 +38,18 @@ const MATCHERS: &[&str] = &[
     "removeprefix",
 ];
 
-/// Combien de nœuds on regarde dans une expression: une comparaison de chemin est courte, et une
-/// chaîne de milliers de niveaux ne doit pas coûter un temps quadratique.
+/// How many nodes are looked at in an expression: a path comparison is short, and a chain of
+/// thousands of levels must not cost quadratic time.
 const LOOK: usize = 400;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Les variables qui reçoivent le chemin de la requête.
+    /// The variables that receive the request path.
     paths: HashSet<String>,
 }
 
 impl<'t> Ctx<'t> {
-    /// `path = self.path` ou `path = urlparse(self.path).path`: la variable porte le chemin.
+    /// `path = self.path` or `path = urlparse(self.path).path`: the variable holds the path.
     pub(super) fn hand_assign(&mut self, node: Node<'t>) {
         let (Some(left), Some(right)) = (
             node.child_by_field_name("left"),
@@ -62,7 +62,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Une comparaison du chemin à un littéral (`==`, `in`, `!=`), ou un `match` sur le chemin.
+    /// A comparison of the path to a literal (`==`, `in`, `!=`), or a `match` on the path.
     pub(super) fn hand_compare(&mut self, node: Node<'t>) {
         let operands = named_children(node);
         let path = operands.iter().any(|n| self.carries_path(*n));
@@ -93,7 +93,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `match self.path:` avec des motifs littéraux.
+    /// `match self.path:` with literal patterns.
     pub(super) fn hand_match(&mut self, node: Node<'t>) {
         if node
             .child_by_field_name("subject")
@@ -109,7 +109,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// L'expression contient le chemin de la requête, ou une variable qui le porte.
+    /// The expression contains the request path, or a variable that holds it.
     fn carries_path(&self, node: Node<'t>) -> bool {
         let mut stack = vec![node];
         let mut seen = 0;
@@ -129,7 +129,7 @@ impl<'t> Ctx<'t> {
     fn is_path_source(&self, node: Node<'t>) -> bool {
         match node.kind() {
             "identifier" => self.hand.paths.contains(self.text(node)),
-            // `self.path` d'un gestionnaire HTTP écrit à la main.
+            // `self.path` of a hand-written HTTP handler.
             "attribute" => {
                 self.text(node) == "self.path"
                     && super::enclosing_class(node).is_some_and(|class| self.is_raw_handler(class))
@@ -162,7 +162,7 @@ impl<'t> Ctx<'t> {
     }
 }
 
-/// Un littéral chaîne, ou une liste ou un tuple qui en contient (`path in ("/a", "/b")`).
+/// A string literal, or a list or tuple that contains one (`path in ("/a", "/b")`).
 fn literal_in(node: Node, source: &str) -> bool {
     match node.kind() {
         "list" | "tuple" | "set" => named_children(node)

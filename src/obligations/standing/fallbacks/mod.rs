@@ -1,14 +1,14 @@
-//! `obligations fallbacks`: ce que le front door généré a rendu à l'original pendant qu'on s'en
-//! servait. Les cas enregistrés disent ce que la personne a pensé à essayer; le journal dit ce que
-//! l'application a vraiment reçu, et ce que le Rust n'a pas su faire seul.
+//! `obligations fallbacks`: what the generated front door handed back to the original while it
+//! was in use. The recorded cases say what the person thought to try; the journal says what the
+//! application really received, and what the Rust could not do alone.
 //!
-//! Le sens dangereux est un faux « couvert »: une entrée n'est déclarée enregistrée ou expliquée
-//! que si la règle qui lie les cas le dit, avec des arguments, un chemin et un contenu égaux, et
-//! dans le doute elle est dehors. Dehors, elle bloque `app lift` tant qu'une personne ne l'a ni
-//! enregistrée (`app record --inputs`) ni levée (`waive`).
+//! The dangerous direction is a false "covered": an entry is declared recorded or explained
+//! only if the rule that links the cases says so, with equal arguments, path and content, and
+//! when in doubt it is outside. Outside, it blocks `app lift` until a person has either
+//! recorded it (`app record --inputs`) or waived it (`waive`).
 //!
-//! Le journal est lu comme les décisions: strictement, toutes les fautes d'un coup avec
-//! `fichier:ligne`, et rien n'est appliqué s'il y en a une.
+//! The journal is read like the decisions: strictly, all faults at once with `file:line`, and
+//! nothing is applied if there is one.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -31,53 +31,53 @@ pub(super) use entry::Entry;
 use entry::merge;
 use entry::writer::MAX_FILE;
 
-/// Où `--write` range les entrées hors du registre, depuis la racine du dépôt.
+/// Where `--write` stores the entries outside the registry, from the repository root.
 pub const STORED_FILE: &str = "rust/obligations-fallbacks.jsonl";
-/// Version du format du rapport.
+/// Version of the report format.
 pub const FALLBACKS_SCHEMA: &str = "rust-anything/fallbacks@1";
-/// Un journal plus gros que ceci n'est pas lu: le front door n'en écrit jamais autant.
+/// A journal bigger than this is not read: the front door never writes that much.
 const MAX_JOURNAL: u64 = 16 * 1024 * 1024;
-/// Nombre d'éléments montrés par groupe dans le texte; le JSON les liste tous.
+/// Number of items shown per group in the text; the JSON lists them all.
 const SHOWN: usize = 50;
 
-/// Ce que la commande lit et écrit.
+/// What the command reads and writes.
 pub struct Options<'a> {
     pub repo: &'a Path,
     pub journals: &'a [PathBuf],
-    /// Range les entrées hors du registre dans `rust/obligations-fallbacks.jsonl`.
+    /// Stores the entries outside the registry in `rust/obligations-fallbacks.jsonl`.
     pub write: bool,
-    /// Écrit les lignes de `app record --inputs` pour les entrées dehors et les candidates.
+    /// Writes the `app record --inputs` lines for the outside entries and the candidates.
     pub inputs: Option<&'a Path>,
 }
 
-/// Une entrée du journal, telle que le rapport la montre.
+/// An entry of the journal, as the report shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Item {
     pub id: String,
-    /// La ligne de commande ou la requête.
+    /// The command line or the request.
     pub entry: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lossy: bool,
-    /// Pourquoi le registre ne la lit pas (hors du registre), ou ce qui la lit (candidate).
+    /// Why the registry does not read it (outside), or what reads it (candidate).
     pub note: String,
-    /// Les obligations sans cas qu'un cas de cette entrée ferait passer à `matched`.
+    /// The obligations without a case that a case of this entry would move to `matched`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub covers: Vec<String>,
-    /// L'ADR qui la lève, quand elle est levée.
+    /// The ADR that waives it, when it is waived.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waived: Option<String>,
 }
 
-/// Une ligne écrite dont le stdin ou le corps manque: le journal n'en garde que la longueur.
+/// A written line whose stdin or body is missing: the journal keeps only its length.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ByHand {
     pub id: String,
     pub todo: String,
 }
 
-/// Une entrée qu'on n'a pas pu écrire dans le fichier d'`--inputs`.
+/// An entry that could not be written to the `--inputs` file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NotWritten {
     pub id: String,
@@ -86,7 +86,7 @@ pub struct NotWritten {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InputsOut {
-    /// Le fichier créé; absent quand il n'y avait rien à y mettre et qu'aucun fichier n'a été créé.
+    /// The file created; absent when there was nothing to put in it and no file was created.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub written: usize,
@@ -104,19 +104,19 @@ pub struct StoredOut {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub schema: String,
-    /// `cli` ou `http`.
+    /// `cli` or `http`.
     pub kind: String,
     pub journals: usize,
-    /// Les lignes d'entrée lues, doublons compris, et les entrées distinctes.
+    /// The entry lines read, duplicates included, and the distinct entries.
     pub lines: usize,
     pub distinct: usize,
-    /// Les lignes trop longues pour être écrites: on n'en sait que la taille.
+    /// The lines too long to be written: only their size is known.
     pub skipped: usize,
     pub warnings: Vec<String>,
-    /// Refusées par l'original: comptées, elles ne bloquent pas.
+    /// Refused by the original: counted, they do not block.
     pub refused: usize,
     pub recorded: usize,
-    /// Expliquées par le registre et qui ne font passer aucune obligation à `matched`.
+    /// Explained by the registry and moving no obligation to `matched`.
     pub explained: usize,
     pub candidates: Vec<Item>,
     pub outside: Vec<Item>,
@@ -126,7 +126,7 @@ pub struct Report {
     pub stored: Option<StoredOut>,
 }
 
-/// Les fautes, une par ligne.
+/// The faults, one per line.
 fn bullets(faults: &[String]) -> String {
     faults
         .iter()
@@ -135,8 +135,8 @@ fn bullets(faults: &[String]) -> String {
         .join("\n")
 }
 
-/// Le genre de l'application du dépôt `root`, lu dans l'état du front door sous la garde des
-/// fichiers du dépôt. Sans front door il n'y a rien à journaliser.
+/// The kind of the application in the repository `root`, read from the front door's state under
+/// the repository's file guard. Without a front door there is nothing to journal.
 pub(super) fn app_kind(root: &Path) -> Result<AppKind> {
     let rel = format!("{APP_DIR}/{STATE_FILE}");
     match open(root, &rel) {
@@ -148,9 +148,9 @@ pub(super) fn app_kind(root: &Path) -> Result<AppKind> {
     }
 }
 
-/// Les entrées rangées par `--write`, une par identité. Absent donne aucune entrée; un fichier qui
-/// ne s'ouvre pas ou qui est faux est une erreur qui liste ses fautes: ce qu'on ne sait pas lire
-/// ne se compte pas comme « rien à bloquer ».
+/// The entries stored by `--write`, one per identity. Absent gives no entry; a file that does
+/// not open or that is wrong is an error that lists its faults: what cannot be read does not
+/// count as "nothing to block".
 pub(super) fn stored(root: &Path) -> Result<Vec<Entry>> {
     let text = match open(root, STORED_FILE) {
         Opened::Absent => return Ok(Vec::new()),
@@ -163,7 +163,7 @@ pub(super) fn stored(root: &Path) -> Result<Vec<Entry>> {
     stored_from_text(&text, kind, &Entry::id)
 }
 
-/// Le texte du fichier rangé lu comme `stored` le lit; `id_of` donne l'identifiant de chaque entrée.
+/// The text of the stored file read as `stored` reads it; `id_of` gives each entry's id.
 fn stored_from_text(
     text: &str,
     kind: AppKind,
@@ -171,7 +171,7 @@ fn stored_from_text(
 ) -> Result<Vec<Entry>> {
     let mut read = entry::read_stored(text, STORED_FILE, kind);
     let merged = merge(read.entries.drain(..).map(|(_, e)| e));
-    // Deux identités qui se rangent sous un même id: on ne sait plus laquelle une levée couvre.
+    // Two identities stored under one id: it is no longer known which one a waiver covers.
     read.faults.extend(entry::collisions(&merged, id_of));
     if !read.faults.is_empty() {
         bail!("invalid {STORED_FILE}:\n{}", bullets(&read.faults));
@@ -179,8 +179,8 @@ fn stored_from_text(
     Ok(merged)
 }
 
-/// Le journal `path` en texte, et s'il a atteint la taille où le front door cesse d'écrire. Un
-/// chemin qui n'est pas un fichier ordinaire (un tube qui ne répondrait jamais) n'est pas ouvert.
+/// The journal `path` as text, and whether it reached the size where the front door stops
+/// writing. A path that is not a regular file (a pipe that would never answer) is not opened.
 fn read_journal(path: &Path) -> Result<(String, bool), String> {
     let shown = path.display();
     let meta = std::fs::metadata(path).map_err(|e| format!("{shown}: {e}"))?;
@@ -195,7 +195,7 @@ fn read_journal(path: &Path) -> Result<(String, bool), String> {
         ));
     }
     let file = std::fs::File::open(path).map_err(|e| format!("{shown}: {e}"))?;
-    // Le chemin a pu changer entre les deux: on juge ce qu'on a ouvert.
+    // The path may have changed in between: what was opened is what is judged.
     let meta = file.metadata().map_err(|e| format!("{shown}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{shown}: not a regular file"));
@@ -232,8 +232,8 @@ fn item(j: &Judged, waived: Option<String>) -> Item {
     }
 }
 
-/// Lit les journaux, trie chaque entrée distincte, et range ce qui est demandé. Aucune écriture
-/// avant que tout ait été lu sans faute.
+/// Reads the journals, classifies each distinct entry, and stores what is asked. Nothing is
+/// written before everything has been read without a fault.
 pub fn run(opts: &Options) -> Result<Report> {
     ensure!(
         !opts.journals.is_empty(),
@@ -269,8 +269,9 @@ pub fn run(opts: &Options) -> Result<Report> {
                     .filter(|(_, e)| !e.is_unreadable())
                     .count();
                 found.extend(read.entries.into_iter().map(|(_, e)| e));
-                // Un journal plein ne dit pas tout: ce qui manque ne se compte pas « rien », il
-                // bloque comme une entrée, et seule une levée ou un journal neuf le couvre.
+                // A full journal does not say everything: what is missing does not count as
+                // "nothing", it blocks like an entry, and only a waiver or a fresh journal covers
+                // it.
                 if reached {
                     found.push(Entry {
                         identity: entry::Identity::Truncated {
@@ -328,7 +329,7 @@ pub fn run(opts: &Options) -> Result<Report> {
     report.candidates.sort_by(|a, b| a.id.cmp(&b.id));
     report.outside.sort_by(|a, b| a.id.cmp(&b.id));
 
-    // Les lignes pour `app record --inputs`: les entrées dehors et les candidates, pas les autres.
+    // The lines for `app record --inputs`: the outside entries and the candidates, not the others.
     let wanted: Vec<&Judged> = {
         let mut w: Vec<&Judged> = judged
             .iter()
@@ -346,9 +347,9 @@ pub fn run(opts: &Options) -> Result<Report> {
         .then(|| store(&world, &judged, kind))
         .transpose()?;
 
-    // Tout est prêt et relu: on écrit.
-    // Le fichier d'`--inputs` se crée en premier: s'il ne peut pas l'être (la cible existe, le dossier
-    // manque), rien n'est rangé non plus.
+    // Everything is ready and read back: write.
+    // The `--inputs` file is created first: if it cannot be (the target exists, the folder is
+    // missing), nothing is stored either.
     let mut wrote = false;
     if let (Some(path), Some((text, mut out))) = (opts.inputs, inputs) {
         if out.written > 0 {
@@ -376,12 +377,12 @@ pub fn run(opts: &Options) -> Result<Report> {
     Ok(report)
 }
 
-/// Ce que la personne doit savoir de ce que la commande vient d'écrire.
+/// What the person must know about what the command just wrote.
 pub const WRITTEN_WARNING: &str =
     "these files hold command lines and query strings as typed: review them before committing";
 
-/// Les lignes d'`--inputs` pour `wanted`, et ce qu'on n'a pas pu écrire. Rien qui ne soit lu par
-/// `app record`: un nom, les arguments ou la méthode et le chemin.
+/// The `--inputs` lines for `wanted`, and what could not be written. Nothing that `app record`
+/// does not read: a name, the arguments or the method and the path.
 fn inputs_for(wanted: &[&Judged]) -> (String, InputsOut) {
     let mut text = String::new();
     let mut out = InputsOut {
@@ -429,9 +430,9 @@ fn inputs_for(wanted: &[&Judged]) -> (String, InputsOut) {
     (text, out)
 }
 
-/// Le nom et le dossier du fichier d'`--inputs`: un dossier absent n'est pas créé pour la personne. Que
-/// la cible n'existe pas se juge à un seul endroit, `create_new` dans `create_new_file`, qui ne suit
-/// jamais un lien ni ne remplace un fichier. Rien n'est écrit ici.
+/// The name and the folder of the `--inputs` file: a missing folder is not created for the
+/// person. That the target does not exist is judged in one place only, `create_new` in
+/// `create_new_file`, which never follows a link nor replaces a file. Nothing is written here.
 fn check_new_target(path: &Path) -> Result<()> {
     ensure!(
         path.file_name().is_some(),
@@ -448,8 +449,8 @@ fn check_new_target(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Crée `path` avec `text`, qui ne doit pas exister: `create_new` sur la cible elle-même, donc
-/// jamais à travers un lien ni par-dessus un fichier.
+/// Creates `path` with `text`; it must not exist: `create_new` on the target itself, so never
+/// through a link nor over a file.
 fn create_new_file(path: &Path, text: &str) -> Result<()> {
     check_new_target(path)?;
     let mut file = std::fs::OpenOptions::new()
@@ -467,7 +468,7 @@ fn create_new_file(path: &Path, text: &str) -> Result<()> {
             }
         })?;
     if let Err(e) = std::io::Write::write_all(&mut file, text.as_bytes()) {
-        // Un fichier à moitié écrit n'est pas laissé derrière.
+        // A half-written file is not left behind.
         drop(file);
         let _ = std::fs::remove_file(path);
         return Err(anyhow::Error::new(e).context(format!("writing {}", path.display())));
@@ -475,15 +476,15 @@ fn create_new_file(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Ce que `--write` écrirait.
+/// What `--write` would write.
 struct Plan {
     text: String,
     total: usize,
     added: usize,
 }
 
-/// Les entrées déjà rangées plus celles du journal qui sont dehors, triées, une par identité. Le
-/// texte composé est relu par le lecteur qui le jugera avant d'être écrit.
+/// The entries already stored plus those of the journal that are outside, sorted, one per
+/// identity. The composed text is read back by the reader that will judge it before it is written.
 fn store(world: &World, judged: &[Judged], kind: AppKind) -> Result<Plan> {
     let existing: Vec<Entry> = world.fallbacks.iter().map(|j| j.entry.clone()).collect();
     let known: BTreeSet<&str> = world.fallbacks.iter().map(|j| j.id.as_str()).collect();
@@ -507,8 +508,8 @@ fn store(world: &World, judged: &[Judged], kind: AppKind) -> Result<Plan> {
     })
 }
 
-/// Le texte du fichier rangé pour `merged`, relu par le lecteur qui le jugera. Deux entrées qui se
-/// rangent sous un même id (`id_of`) ne s'écrivent pas.
+/// The text of the stored file for `merged`, read back by the reader that will judge it. Two
+/// entries stored under one id (`id_of`) are not written.
 fn compose(merged: &[Entry], kind: AppKind, id_of: &dyn Fn(&Entry) -> String) -> Result<String> {
     let clashes = entry::collisions(merged, id_of);
     ensure!(
@@ -530,7 +531,7 @@ fn compose(merged: &[Entry], kind: AppKind, id_of: &dyn Fn(&Entry) -> String) ->
     Ok(text)
 }
 
-/// Le rapport pour un humain.
+/// The report for a human.
 pub fn text(r: &Report) -> String {
     let mut out = String::new();
     let _ = render(&mut out, r);
@@ -733,7 +734,7 @@ mod tests {
         let wanted = [&with, &empty];
         let (text, out) = inputs_for(&wanted);
         assert_eq!(out.written, 2, "{text}");
-        // Un stdin vide n'a rien à ajouter; un stdin de 12 octets, si.
+        // An empty stdin has nothing to add; a 12-byte stdin does.
         assert_eq!(out.by_hand.len(), 1, "{:?}", out.by_hand);
         assert_eq!(out.by_hand[0].id, with.id);
         assert_eq!(out.by_hand[0].todo, "add its stdin (12 bytes) by hand");
@@ -794,7 +795,7 @@ mod tests {
     }
 
     fn state_json(kind: &str) -> String {
-        // L'état du front door que `State` lit: le genre suffit aux tests de ce fichier.
+        // The front door state that `State` reads: the kind is enough for this file's tests.
         format!("{{\"schema\":\"t\",\"name\":\"t\",\"commands\":[],\"kind\":\"{kind}\"}}")
     }
 
@@ -886,8 +887,8 @@ mod tests {
     #[test]
     fn two_entries_that_share_an_id_are_refused_when_the_stored_file_is_read_and_when_it_is_composed()
      {
-        // Une collision d'empreinte ne se fabrique pas: l'identifiant est donné par une fonction
-        // qui range tout sous le même.
+        // A fingerprint collision cannot be built: the id comes from a function that puts
+        // everything under the same one.
         let same = |_: &Entry| "fallback:cli#0000000000000000".to_string();
         let text = "{\"v\":1,\"kind\":\"cli\",\"args\":[\"a\"],\"status\":0}\n\
                     {\"v\":1,\"kind\":\"cli\",\"args\":[\"b\"],\"status\":0}\n";

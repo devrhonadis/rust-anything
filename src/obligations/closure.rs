@@ -1,10 +1,10 @@
-//! La fermeture des imports: les fichiers que la découverte écarte (`database.config.ts`, un
-//! sous-paquet `testing`) mais qu'un fichier inventorié importe par un spécificateur littéral.
-//! Le registre les lit comme les autres; un fichier que rien n'importe reste hors registre.
+//! The closure of imports: the files that discovery skips (`database.config.ts`, a `testing`
+//! subpackage) but that an inventoried file imports by a literal specifier. The registry reads
+//! them like the others; a file that nothing imports stays outside the registry.
 //!
-//! Un import qui ne se suit pas et qui pourrait pourtant désigner du code du dépôt (un alias qui
-//! ne se résout pas, un paquet que personne ne déclare) devient un site: le registre ne conclut
-//! pas qu'il n'y a rien derrière.
+//! An import that cannot be followed and could still name code of the repository (an alias that
+//! does not resolve, a package that nobody declares) becomes a site: the registry does not
+//! conclude that there is nothing behind it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -16,61 +16,61 @@ use super::ts_file;
 use crate::lang::Lang;
 use crate::ts::tsconfig::PathAliases;
 
-/// Les dossiers qu'aucune lecture n'ouvre.
+/// The folders that no read opens.
 const NEVER: [&str; 3] = [".git", "node_modules", "target"];
 
-/// Les extensions de code qu'une fermeture TS lit (l'interface et les types seuls n'en sont pas).
+/// The code extensions that a TS closure reads (UI files and types alone are not among them).
 const TS_SOURCES: [&str; 6] = ["ts", "mts", "cts", "js", "mjs", "cjs"];
 
-/// Les extensions d'un fichier que Node charge comme du code natif: aucun lecteur ne l'ouvre.
+/// The extensions of a file that Node loads as native code: no reader opens it.
 const NATIVE: [&str; 2] = ["node", "wasm"];
 
-/// Ce que devient un import.
+/// What becomes of an import.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Followed {
-    /// Un fichier du dépôt, à lire.
+    /// A file of the repository, to read.
     File(String),
-    /// Rien à lire: module intégré, paquet déclaré, fichier de données (JSON, CSS...) ou import
-    /// de types seuls.
+    /// Nothing to read: a built-in module, a declared package, a data file (JSON, CSS...) or a
+    /// types-only import.
     Ignored,
-    /// Du code du dépôt peut se cacher derrière; la raison du site.
+    /// Code of the repository may hide behind it; the reason for the site.
     Unfollowed(String),
 }
 
-/// Ce qu'il faut savoir du dépôt pour suivre un import.
+/// What must be known about the repository to follow an import.
 pub(super) struct Resolver<'a> {
     pub root: &'a Path,
     pub lang: Lang,
-    /// Les racines où un import absolu Python se cherche.
+    /// The roots where an absolute Python import is looked up.
     pub bases: &'a [String],
-    /// Les noms de paquets que les `package.json` du dépôt déclarent ou sont.
+    /// The package names that the repository's `package.json` files declare or are.
     pub declared: &'a HashSet<String>,
-    /// Les noms des paquets du dépôt lui-même (les `package.json` du workspace).
+    /// The names of the repository's own packages (the workspace's `package.json` files).
     pub workspace: &'a HashSet<String>,
-    /// Au moins un `package.json` du dépôt déclare une dépendance.
+    /// At least one `package.json` of the repository declares a dependency.
     pub has_dependencies: bool,
-    /// Les alias du `tsconfig.json` le plus proche, par dossier.
+    /// The aliases of the nearest `tsconfig.json`, by folder.
     pub aliases: RefCell<HashMap<String, PathAliases>>,
 }
 
 impl Resolver<'_> {
-    /// Suit `spec`, importé depuis `from`. `type_only`: l'import ne laisse aucune trace à
-    /// l'exécution; il se lit s'il se résout mais n'est jamais un site.
+    /// Follows `spec`, imported from `from`. `type_only`: the import leaves no trace at run time;
+    /// it is read if it resolves but is never a site.
     pub fn follow(&self, from: &str, spec: &str, type_only: bool) -> Followed {
         match self.lang {
             Lang::Ts => self.follow_ts(from, spec, type_only),
             Lang::Python => self.follow_python(from, spec, type_only),
-            // La fermeture ne suit que TS et Python: les autres langages n'ont pas de lecteur
-            // d'imports (`Reader::imports` ne rend rien pour eux).
+            // The closure follows only TS and Python: the other languages have no import reader
+            // (`Reader::imports` returns nothing for them).
             _ => Followed::Ignored,
         }
     }
 
-    /// Le paquet `package`, importé depuis `from` par l'un des spécificateurs `specs` (ceux du
-    /// fichier qui le nomment; le nom seul à défaut), est du code du dépôt: un paquet du
-    /// workspace, un alias `tsconfig` qui mène à un fichier lu, un module ou un paquet Python
-    /// présent sous les racines de recherche. Les règles sont celles de `follow`: le dépôt se
-    /// reconnaît comme la fermeture le reconnaît.
+    /// Whether the package `package`, imported from `from` by one of the specifiers `specs` (those
+    /// of the file that name it; the bare name by default), is code of the repository: a workspace
+    /// package, a `tsconfig` alias that leads to a file that is read, a Python module or package
+    /// present under the search roots. The rules are those of `follow`: the repository is
+    /// recognised the way the closure recognises it.
     pub fn owns(&self, from: &str, package: &str, specs: &[&str]) -> bool {
         let tried: Vec<&str> = if specs.is_empty() {
             vec![package]
@@ -92,8 +92,8 @@ impl Resolver<'_> {
         }
     }
 
-    /// Un dossier du dépôt sans `__init__.py` porte le module de plus haut niveau de `spec`:
-    /// un paquet d'espace de noms (PEP 420).
+    /// Whether a folder of the repository without `__init__.py` holds the top-level module of
+    /// `spec`: a namespace package (PEP 420).
     fn namespace_package(&self, from: &str, spec: &str) -> bool {
         let top = spec.split('.').next().unwrap_or(spec);
         if top.is_empty() {
@@ -124,15 +124,15 @@ impl Resolver<'_> {
         if let Some(hidden) = self.unread_code(&candidates) {
             return not_read(spec, &hidden);
         }
-        // Un import absolu sans fichier sous les racines de recherche est un paquet installé;
-        // le détecteur de surface le classe (`Surface::unknown_packages`).
+        // An absolute import with no file under the search roots is an installed package; the
+        // surface detector classifies it (`Surface::unknown_packages`).
         if !spec.starts_with('.') {
             return Followed::Ignored;
         }
-        // Un import relatif désigne le dépôt. Sans fichier `.py`, il reste le dossier d'un paquet
-        // d'espace de noms (ses modules sont dans l'inventaire, ou le dossier est écarté), ou
-        // rien de lisible: un module compilé (`.so`, `.pyd`), généré à la construction, ou un
-        // import cassé. Rien ne prouve alors qu'il n'y a pas de surface derrière.
+        // A relative import names the repository. With no `.py` file, what is left is the folder
+        // of a namespace package (its modules are in the inventory, or the folder is skipped), or
+        // nothing readable: a compiled module (`.so`, `.pyd`), one generated at build time, or a
+        // broken import. Nothing then proves that there is no surface behind it.
         let folder = candidates
             .iter()
             .filter_map(|c| c.strip_suffix("__init__.py"))
@@ -160,9 +160,9 @@ impl Resolver<'_> {
             if let Some(hidden) = self.unread_code(&candidates) {
                 return not_read(spec, &hidden);
             }
-            // Un fichier présent qui n'est pas du code (JSON, CSS, texte) est une donnée: le code
-            // qui la lit est lu, lui. Un fichier de déclarations seul (`x.d.ts`) ne porte que des
-            // types, que la compilation efface avec l'import.
+            // A file that is present and is not code (JSON, CSS, text) is data: the code that
+            // reads it is read. A declarations file alone (`x.d.ts`) holds only types, which
+            // compilation erases along with the import.
             let declarations = |c: &String| {
                 c.strip_suffix(".ts")
                     .filter(|stem| !stem.ends_with(".d"))
@@ -174,8 +174,8 @@ impl Resolver<'_> {
             {
                 return Followed::Ignored;
             }
-            // Aucun fichier: un module généré à la construction, ou un import cassé. On ne peut
-            // pas prouver qu'il n'y a rien derrière.
+            // No file: a module generated at build time, or a broken import. It cannot be proved
+            // that there is nothing behind it.
             return Followed::Unfollowed(format!(
                 "import \"{spec}\" is not followed: no file of the repository backs it \
                  (a generated file?)"
@@ -194,14 +194,14 @@ impl Resolver<'_> {
         if type_only || self.declared.contains(crate::ts::deps::package_name(spec)) {
             return Followed::Ignored;
         }
-        // Un alias de bundler s'écrit comme un paquet; seuls ceux qui s'écrivent d'une façon que
-        // aucun paquet n'a (`#x`, `~/x`, `@/x`) se reconnaissent sans le manifeste. Un dépôt dont
-        // aucun manifeste ne déclare une dépendance ne dit rien des paquets: un nom nu y est
-        // ignoré plutôt que de faire un site de chaque import (`commander`, `express`...). Les
-        // familles de surface n'y perdent rien: un paquet que le détecteur ne connaît pas y fait
-        // un site par `Surface::unknown_packages`. Ce qui reste non prouvé: un alias de bundler
-        // vers du code du dépôt qui n'est pas dans l'inventaire (dossier écarté), pour les
-        // exports et les chemins d'erreur.
+        // A bundler alias is written like a package; only those written in a way that no package
+        // has (`#x`, `~/x`, `@/x`) are recognised without the manifest. A repository where no
+        // manifest declares a dependency says nothing about packages: a bare name is ignored
+        // there rather than making a site of every import (`commander`, `express`...). The
+        // surface families lose nothing: a package that the detector does not know makes a site
+        // there through `Surface::unknown_packages`. What stays unproved: a bundler alias to
+        // code of the repository that is not in the inventory (a skipped folder), for exports
+        // and error paths.
         let alias_shaped = spec.starts_with(['#', '~']) || spec.starts_with("@/");
         if alias_shaped || self.has_dependencies {
             return unfollowed(spec);
@@ -209,8 +209,8 @@ impl Resolver<'_> {
         Followed::Ignored
     }
 
-    /// `None`: `spec` n'est pas un alias du `tsconfig.json` le plus proche. `Some(fichier)`: un
-    /// alias, et le fichier lisible qu'il désigne s'il y en a un.
+    /// `None`: `spec` is not an alias of the nearest `tsconfig.json`. `Some(file)`: an alias, and
+    /// the readable file it names if there is one.
     fn alias(&self, from: &str, spec: &str) -> Option<Option<String>> {
         let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
         let bases = self
@@ -236,9 +236,9 @@ impl Resolver<'_> {
             .find(|c| readable(self.root, self.lang, c))
     }
 
-    /// Le premier candidat présent qui est du code sans être lisible par la fermeture: rangé
-    /// dans un dossier qu'aucune lecture n'ouvre, ou d'une forme qu'elle ne lit pas (`.tsx`,
-    /// `.jsx`, module natif `.node`).
+    /// The first candidate that is present and is code but that the closure cannot read: kept in
+    /// a folder that no read opens, or of a form it does not read (`.tsx`, `.jsx`, native module
+    /// `.node`).
     fn unread_code(&self, candidates: &[String]) -> Option<String> {
         candidates
             .iter()
@@ -274,8 +274,8 @@ fn unfollowed(spec: &str) -> Followed {
     ))
 }
 
-/// Les dossiers dont un import absolu Python nomme un paquet du dépôt: le parent de chaque paquet
-/// de plus haut niveau (un dossier à `__init__.py` dont le parent n'en a pas).
+/// The folders in which an absolute Python import names a package of the repository: the parent
+/// of each top-level package (a folder with `__init__.py` whose parent has none).
 pub(super) fn package_roots(lang: Lang, files: &[String]) -> BTreeSet<String> {
     let with_init: HashSet<&str> = files
         .iter()
@@ -291,7 +291,7 @@ pub(super) fn package_roots(lang: Lang, files: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Le chemin passe par un dossier que la lecture n'ouvre pas.
+/// Whether the path goes through a folder that reading does not open.
 fn skipped(lang: Lang, path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     let dirs = parts.len().saturating_sub(1);
@@ -301,7 +301,7 @@ fn skipped(lang: Lang, path: &str) -> bool {
         .any(|p| skip.contains(p) || NEVER.contains(p))
 }
 
-/// Un vrai fichier du bon langage, hors des dossiers ignorés.
+/// A real file of the right language, outside the skipped folders.
 fn readable(root: &Path, lang: Lang, path: &str) -> bool {
     if skipped(lang, path) {
         return false;

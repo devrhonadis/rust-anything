@@ -1,7 +1,8 @@
-//! Les deux gestes d'une personne: lever des obligations (`waive`) et attester des familles
-//! (`attest`). Chacun écrit d'abord la décision dans `rust/DECISIONS.md`, puis l'entrée de
-//! `rust/obligations-decisions.toml` qui la cite: une entrée sans ADR serait refusée à la lecture.
-//! Un refus n'écrit rien; ce qui est écrit l'est sous la garde des fichiers du dépôt.
+//! The two acts of a person: waiving obligations (`waive`) and attesting families (`attest`).
+//! Each writes the decision to `rust/DECISIONS.md` first, then the entry of
+//! `rust/obligations-decisions.toml` that cites it: an entry without an ADR would be refused on
+//! reading. A refusal writes nothing; what is written is written under the repository's file
+//! guard.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -19,31 +20,31 @@ use super::decisions::{self, DECISIONS_FILE};
 use super::fallbacks::Class;
 use super::{World, adr};
 
-/// Combien d'identifiants le contexte d'un ADR cite avant de renvoyer au fichier des décisions.
+/// How many ids the context of an ADR cites before pointing to the decisions file.
 const CITED: usize = 10;
 
-/// Ce qu'un `waive` a écrit.
+/// What a `waive` wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waived {
     pub adr: String,
-    /// Les identifiants concrets levés, motifs développés.
+    /// The concrete ids waived, patterns expanded.
     pub items: Vec<String>,
-    /// Ce qui a été tapé, quand c'était un motif.
+    /// What was typed, when it was a pattern.
     pub pattern: Option<String>,
 }
 
-/// Ce qu'un `attest` a écrit.
+/// What an `attest` wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attested {
     pub adr: String,
     pub families: Vec<Family>,
 }
 
-/// Lève des obligations. Un argument égal à un identifiant que le dépôt connaît (une obligation, un
-/// joker lu, un identifiant déjà levé) est cet identifiant, jamais un motif, même avec un `*`
-/// dedans (une route `/files/*`). Seul un argument inconnu qui contient `*` est un motif, développé
-/// maintenant en identifiants concrets (une obligation ajoutée plus tard bloque donc). Seul ce qui
-/// bloque se lève; tout autre argument est refusé et rien n'est écrit.
+/// Waives obligations. An argument equal to an id the repository knows (an obligation, a wildcard
+/// that was read, an id already waived) is that id, never a pattern, even with a `*` in it (a
+/// route `/files/*`). Only an unknown argument that contains `*` is a pattern, expanded now into
+/// concrete ids (so an obligation added later blocks). Only what blocks is waived; any other
+/// argument is refused and nothing is written.
 pub fn waive(repo: &Path, items: &[String], reason: &str) -> Result<Waived> {
     if let Some(fault) = decisions::reason_fault(reason) {
         bail!("{fault}");
@@ -63,8 +64,8 @@ pub fn waive(repo: &Path, items: &[String], reason: &str) -> Result<Waived> {
     let mut refusals: Vec<String> = Vec::new();
     for arg in items {
         if blocking.contains(arg.as_str()) {
-            // Un identifiant qui bloque est lui-même, même avec un `*` dedans (une route
-            // `/files/*`): jamais un motif.
+            // An id that blocks is itself, even with a `*` in it (a route `/files/*`): never a
+            // pattern.
             chosen.insert(arg.clone());
         } else if !is_known(&world, arg) && arg.contains('*') {
             let hits: Vec<&str> = blocking
@@ -146,9 +147,9 @@ pub fn waive(repo: &Path, items: &[String], reason: &str) -> Result<Waived> {
     })
 }
 
-/// Atteste des familles: la personne signe ce que le registre ne voit pas. L'attestation garde
-/// l'empreinte de la famille; elle se périme quand le registre change. Une famille complète, une
-/// famille déjà attestée à l'identique et une raison vide sont refusées sans rien écrire.
+/// Attests families: the person signs for what the registry cannot see. The attestation keeps
+/// the family's fingerprint; it goes stale when the registry changes. A complete family, a
+/// family already attested identically and an empty reason are refused without writing anything.
 pub fn attest(repo: &Path, families: &[Family], reason: &str) -> Result<Attested> {
     if let Some(fault) = decisions::reason_fault(reason) {
         bail!("{fault}");
@@ -242,9 +243,9 @@ pub fn attest(repo: &Path, families: &[Family], reason: &str) -> Result<Attested
     })
 }
 
-/// `arg` est-il l'identifiant exact de quelque chose que le dépôt connaît: une obligation du
-/// registre, un joker lu, ou un identifiant déjà levé? Alors il n'est jamais un motif, qu'il
-/// bloque ou non: un `*` dans un identifiant (une route `/files/*`) en fait partie.
+/// Is `arg` the exact id of something the repository knows: an obligation of the registry, a
+/// wildcard that was read, or an id already waived? Then it is never a pattern, whether it
+/// blocks or not: a `*` in an id (a route `/files/*`) is part of it.
 fn is_known(world: &World, arg: &str) -> bool {
     world.decisions.waived().contains_key(arg)
         || world.wildcards.iter().any(|w| w.id == arg)
@@ -253,7 +254,7 @@ fn is_known(world: &World, arg: &str) -> bool {
         || world.fallbacks.iter().any(|j| j.id == arg)
 }
 
-/// Pourquoi `arg` ne se lève pas, dans le sens où la personne le comprend.
+/// Why `arg` cannot be waived, in the sense the person understands it.
 fn refusal(world: &World, arg: &str) -> String {
     if world.decisions.waived().contains_key(arg) {
         return format!("nothing to waive: `{arg}` is already waived");
@@ -285,7 +286,7 @@ fn refusal(world: &World, arg: &str) -> String {
     }
 }
 
-/// Un motif avec `*` (n'importe quelle suite de caractères) contre un identifiant entier.
+/// A pattern with `*` (any run of characters) against a whole id.
 fn glob(pattern: &str, text: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     let (first, rest) = parts.split_first().expect("split gives one part at least");
@@ -293,7 +294,7 @@ fn glob(pattern: &str, text: &str) -> bool {
         return false;
     };
     let Some((last, middle)) = rest.split_last() else {
-        // Aucun `*`: l'égalité.
+        // No `*`: equality.
         return tail.is_empty();
     };
     for part in middle {
@@ -317,8 +318,8 @@ fn strings(items: &[String]) -> Array {
     items.iter().map(String::as_str).collect()
 }
 
-/// Le fichier des décisions comme document à compléter: absent donne un document vide. Il a déjà
-/// été lu et validé par `World::load`.
+/// The decisions file as a document to complete: missing gives an empty document. It has
+/// already been read and validated by `World::load`.
 fn open_doc(root: &Path) -> Result<DocumentMut> {
     match open(root, DECISIONS_FILE) {
         Opened::Absent => Ok(DocumentMut::new()),
@@ -329,7 +330,7 @@ fn open_doc(root: &Path) -> Result<DocumentMut> {
     }
 }
 
-/// Ajoute une table au tableau de tables `key`, en le créant au besoin.
+/// Adds a table to the array of tables `key`, creating it if needed.
 fn push(doc: &mut DocumentMut, key: &str, table: Table) {
     let entry = doc
         .entry(key)
@@ -339,19 +340,19 @@ fn push(doc: &mut DocumentMut, key: &str, table: Table) {
     }
 }
 
-/// Écrit le journal puis les décisions, après avoir vérifié que les deux cibles se laissent écrire.
+/// Writes the journal then the decisions, after checking that both targets can be written.
 fn commit(root: &Path, id: &str, adr_text: &str, doc: &DocumentMut) -> Result<()> {
     commit_with(root, id, adr_text, doc, default_names)
 }
 
-/// Les noms de fichier temporaire à essayer pour écrire `nom`.
+/// The temporary file names to try when writing `name`.
 type TempNames = fn(&str) -> Vec<String>;
 
 pub(super) fn default_names(name: &str) -> Vec<String> {
     temp_names(name).collect()
 }
 
-/// `commit` avec les noms de temporaire donnés (un test en impose pour faire échouer une écriture).
+/// `commit` with the given temporary names (a test imposes some to make a write fail).
 fn commit_with(
     root: &Path,
     id: &str,
@@ -372,9 +373,9 @@ fn commit_with(
     Ok(())
 }
 
-/// La cible est un fichier ordinaire du dépôt, ou n'existe pas encore sous un dossier du dépôt: un
-/// lien qui sort (le fichier, ou son dossier `rust`) n'est pas écrit. Un lien cassé ne passe pas
-/// non plus: on ne sait pas où l'écriture irait.
+/// The target is a plain file of the repository, or does not exist yet under a folder of the
+/// repository: a link that leaves (the file, or its `rust` folder) is not written. A broken link
+/// does not pass either: nothing says where the write would go.
 pub(super) fn check_target(root: &Path, rel: &str) -> Result<()> {
     let dir = root.join("rust");
     if fs::symlink_metadata(&dir).is_ok() && (!dir.is_dir() || !stays_inside(root, "rust")) {
@@ -389,11 +390,11 @@ pub(super) fn check_target(root: &Path, rel: &str) -> Result<()> {
     Ok(())
 }
 
-/// Combien de noms de fichier temporaire on essaie avant d'abandonner.
+/// How many temporary file names are tried before giving up.
 const TEMP_TRIES: usize = 16;
 
-/// Des noms de fichier temporaire que personne ne peut deviner d'avance: le processus, l'heure en
-/// nanosecondes et un compteur.
+/// Temporary file names that nobody can guess in advance: the process, the time in nanoseconds
+/// and a counter.
 fn temp_names(name: &str) -> impl Iterator<Item = String> + '_ {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     (0..TEMP_TRIES).map(move |_| {
@@ -405,9 +406,10 @@ fn temp_names(name: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Crée le premier de ces fichiers qui n'existe pas encore. `create_new` ne suit pas un lien et
-/// échoue si quoi que ce soit porte déjà le nom (un lien, même cassé, un dossier): un lien planté
-/// d'avance n'est jamais écrit à travers. Un autre échec que « existe déjà » s'arrête là.
+/// Creates the first of these files that does not exist yet. `create_new` does not follow a link
+/// and fails if anything already has the name (a link, even a broken one, a folder): a link
+/// planted in advance is never written through. A failure other than "already exists" stops
+/// there.
 fn create_temp(
     dir: &Path,
     candidates: impl IntoIterator<Item = String>,
@@ -430,10 +432,10 @@ fn create_temp(
     ))
 }
 
-/// Écrit `text` dans `rel` en entier ou pas du tout: un fichier temporaire neuf du même dossier,
-/// puis `rename` par-dessus la cible. Un lien en place est remplacé par un fichier ordinaire,
-/// jamais suivi: l'écriture ne va pas là où le lien pointe, et un lecteur ne voit jamais un fichier
-/// à moitié écrit. Le temporaire est supprimé si l'écriture ou le `rename` échoue.
+/// Writes `text` to `rel` entirely or not at all: a fresh temporary file in the same folder,
+/// then `rename` over the target. A link in place is replaced by a plain file, never followed:
+/// the write does not go where the link points, and a reader never sees a half-written file.
+/// The temporary is removed if the write or the `rename` fails.
 pub(super) fn write(root: &Path, rel: &str, text: &str, names: TempNames) -> Result<()> {
     let target = root.join(rel);
     let dir = target
@@ -453,7 +455,7 @@ pub(super) fn write(root: &Path, rel: &str, text: &str, names: TempNames) -> Res
         let _ = fs::remove_file(&temp);
         bail!("could not write {rel}: {e}");
     }
-    // Les droits d'un fichier ordinaire déjà là passent au nouveau; un lien n'en donne pas.
+    // The permissions of a plain file already there pass to the new one; a link gives none.
     if let Ok(meta) = fs::symlink_metadata(&target)
         && meta.is_file()
     {
@@ -481,12 +483,12 @@ mod tests {
         assert!(!glob("flag:*/--x*", "flag:a.ts#run/--y"));
         assert!(glob("a*b*c", "aXbYc"));
         assert!(!glob("a*b*c", "aXcYb"));
-        // Les morceaux ne se recouvrent pas: `ab*ba` demande quatre caractères.
+        // The pieces do not overlap: `ab*ba` needs four characters.
         assert!(!glob("ab*ba", "aba"));
         assert!(glob("ab*ba", "abba"));
     }
 
-    /// Pour `.toml` un seul nom, déjà pris par un dossier; l'ADR garde ses noms habituels.
+    /// For `.toml` a single name, already taken by a folder; the ADR keeps its usual names.
     fn blocked_names(name: &str) -> Vec<String> {
         if name.ends_with(".toml") {
             vec![".blocked.tmp".to_string()]
@@ -506,8 +508,8 @@ mod tests {
     #[test]
     fn a_failed_write_of_the_decisions_says_which_adr_was_left_without_its_decision() {
         let root = scratch("half");
-        // Un dossier au seul nom permis pour le temporaire des décisions: l'ADR s'écrit, pas le
-        // `.toml`.
+        // A folder at the only name allowed for the decisions temporary: the ADR is written, not
+        // the `.toml`.
         fs::create_dir_all(root.join("rust/.blocked.tmp")).unwrap();
 
         let err = commit_with(
@@ -546,7 +548,8 @@ mod tests {
         let root = scratch("taken");
         let dir = root.join("rust");
         fs::create_dir_all(&dir).unwrap();
-        // Un fichier ordinaire et un dossier au nom tiré: on passe au suivant, rien n'y est écrit.
+        // A plain file and a folder at the drawn name: the next one is used, nothing is written
+        // there.
         fs::write(dir.join(".a.tmp"), "mine").unwrap();
         fs::create_dir_all(dir.join(".b.tmp")).unwrap();
         let names = [".a.tmp", ".b.tmp", ".c.tmp"].map(String::from);
@@ -554,7 +557,7 @@ mod tests {
         file.write_all(b"new").unwrap();
         assert_eq!(path, dir.join(".c.tmp"));
         assert_eq!(fs::read_to_string(dir.join(".a.tmp")).unwrap(), "mine");
-        // Tous pris: une erreur, pas un écrasement.
+        // All taken: an error, not an overwrite.
         let all = [".a.tmp", ".b.tmp"].map(String::from);
         let err = create_temp(&dir, all).expect_err("every name is taken");
         assert_eq!(err.kind(), ErrorKind::AlreadyExists);
@@ -571,7 +574,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let victim = outside.join("victim.txt");
         fs::write(&victim, "keep").unwrap();
-        // Un lien vers un fichier du dehors, un lien cassé: ni l'un ni l'autre ne reçoit le texte.
+        // A link to a file outside, a broken link: neither receives the text.
         std::os::unix::fs::symlink(&victim, dir.join(".a.tmp")).unwrap();
         std::os::unix::fs::symlink(outside.join("missing.txt"), dir.join(".b.tmp")).unwrap();
         let names = [".a.tmp", ".b.tmp", ".c.tmp"].map(String::from);
@@ -588,7 +591,7 @@ mod tests {
                 .is_symlink()
         );
 
-        // Et `write` entier, avec un seul nom permis: il échoue plutôt que de suivre le lien.
+        // And the whole `write`, with a single name allowed: it fails rather than follow the link.
         fn only_a(_: &str) -> Vec<String> {
             vec![".a.tmp".to_string()]
         }
@@ -603,7 +606,7 @@ mod tests {
     #[test]
     fn a_rename_that_fails_removes_the_temporary() {
         let root = scratch("rename");
-        // La cible est un dossier non vide: le `rename` échoue, le temporaire ne reste pas.
+        // The target is a non-empty folder: the `rename` fails, the temporary does not stay.
         let target = root.join("rust/t.toml");
         fs::create_dir_all(target.join("inside")).unwrap();
         let err = write(&root, "rust/t.toml", "x = 1\n", default_names)

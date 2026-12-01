@@ -1,12 +1,12 @@
-//! Les points d'entrée que les manifestes Python déclarent: un script ou le module d'une commande
-//! que le dépôt contient est lu; un script qui n'est pas du Python, un module absent ou une valeur
-//! calculée laisse un site sur les commandes, les drapeaux et l'environnement.
+//! The entry points that Python manifests declare: a script or the module of a command that the
+//! repository contains is read; a script that is not Python, a missing module or a computed value
+//! leaves a site on commands, flags and the environment.
 
 use std::path::PathBuf;
 
 use rust_anything::obligations::{self, Family, Ledger};
 
-/// Un dépôt jetable contenant `files`, supprimé à la fin du test.
+/// A throwaway repository containing `files`, removed at the end of the test.
 struct Repo(PathBuf);
 
 impl Repo {
@@ -46,7 +46,7 @@ fn ids(ledger: &Ledger, family: Family) -> Vec<&str> {
     ids
 }
 
-/// Les sites d'une famille dont la raison contient `needle`.
+/// The sites of a family whose reason contains `needle`.
 fn sites<'l>(ledger: &'l Ledger, family: Family, needle: &str) -> Vec<(&'l str, &'l str)> {
     ledger
         .unresolved
@@ -58,10 +58,11 @@ fn sites<'l>(ledger: &'l Ledger, family: Family, needle: &str) -> Vec<(&'l str, 
 
 const XTOOL: &str = "#!/usr/bin/env python3\nimport sys, os\nif sys.argv[1] == \"run\":\n    print(os.environ[\"XTOOL_HOME\"])\n";
 
-/// Un script hors du dépôt: le lire ferait entrer `--leaked` et `OUTSIDE_HOME` dans le registre.
+/// A script outside the repository: reading it would put `--leaked` and `OUTSIDE_HOME` into the
+/// registry.
 const LEAKY: &str = "#!/usr/bin/env python3\nimport argparse, os\np = argparse.ArgumentParser()\np.add_argument(\"--leaked\")\np.parse_args()\nos.environ[\"OUTSIDE_HOME\"]\n";
 
-/// Aucune obligation ne vient d'un fichier hors du dépôt.
+/// No obligation comes from a file outside the repository.
 fn nothing_leaked(ledger: &Ledger) {
     assert!(
         ledger
@@ -75,7 +76,8 @@ fn nothing_leaked(ledger: &Ledger) {
 
 #[test]
 fn a_script_path_in_a_sub_package_is_judged_as_written() {
-    // `sub/usr/bin/fake` existe: préfixé du dossier du paquet, `/usr/bin/fake` le désignerait.
+    // `sub/usr/bin/fake` exists: prefixed with the package folder, `/usr/bin/fake` would point to
+    // it.
     let repo = Repo::new(
         "sub-package",
         &[
@@ -165,7 +167,7 @@ fn a_link_that_leaves_the_repository_is_never_followed() {
     symlink(out.join("leaf.py"), repo.0.join("pkg/lnfile.py")).unwrap();
     symlink(out.join("m.py"), repo.0.join("lnmod.py")).unwrap();
     symlink(out.join("tool"), repo.0.join("bin/linkout")).unwrap();
-    // Un lien qui reste dans le dépôt se lit.
+    // A link that stays inside the repository is read.
     symlink(repo.0.join("inner/tool.py"), repo.0.join("bin/linkin")).unwrap();
 
     let ledger = repo.ledger();
@@ -181,7 +183,8 @@ fn a_link_that_leaves_the_repository_is_never_followed() {
                 "setup.py:4",
                 "setup() `scripts` lists `bin/linkout`, which is outside the repository: it is not read"
             ),
-            // Une entrée se situe à la ligne de `entry_points`, comme les autres sites du manifeste.
+            // An entry is located at the line of `entry_points`, like the other sites of the
+            // manifest.
             (
                 "setup.py:5",
                 "setup() `entry_points` `console_scripts` entry `a` points at `lnpkg.cli:main`, whose module `lnpkg.cli` is not in the repository"
@@ -192,7 +195,7 @@ fn a_link_that_leaves_the_repository_is_never_followed() {
             ),
         ]
     );
-    // L'import de `main.py` désigne le lien: le fichier n'est pas ouvert, et il le dit.
+    // The import in `main.py` points to the link: the file is not opened, and it says so.
     for family in [Family::Export, Family::Flag, Family::Env] {
         assert_eq!(
             sites(&ledger, family, "leaves the repository"),
@@ -210,8 +213,8 @@ fn a_link_that_leaves_the_repository_is_never_followed() {
 fn a_manifest_that_is_a_link_out_of_the_repository_is_not_opened() {
     use std::os::unix::fs::symlink;
 
-    // Lus, ces manifestes laisseraient des sites qui nomment `bin/pygone`, `bin/cfggone`,
-    // `bin/tomlgone` et `leak.cli`.
+    // Read, these manifests would leave sites that name `bin/pygone`, `bin/cfggone`,
+    // `bin/tomlgone` and `leak.cli`.
     let outside = Repo::new(
         "manifests-outside",
         &[
@@ -305,7 +308,7 @@ fn setup_py_scripts_are_read_when_python_and_sites_otherwise() {
 
 #[test]
 fn a_script_path_that_leaves_the_repository_is_a_site_and_is_never_read() {
-    // Le script voisin existe et lit `OUTSIDE_HOME`: il ne doit pas être ouvert.
+    // The neighbouring script exists and reads `OUTSIDE_HOME`: it must not be opened.
     let outside = Repo::new("outside-neighbour", &[("bin/pytool", LEAKY)]);
     let neighbour = outside.0.file_name().unwrap().to_str().unwrap().to_string();
     let setup = format!(
@@ -379,7 +382,7 @@ fn setup_py_entry_points_name_a_missing_module_or_a_computed_value() {
             ),
         ]
     );
-    // Le groupe d'un greffon n'installe pas de commande.
+    // A plugin's group does not install a command.
     assert!(sites(&ledger, Family::Command, "plug").is_empty());
 }
 
@@ -424,7 +427,7 @@ fn pyproject_entry_points_name_missing_modules_and_read_present_ones() {
                 "[project]\nname = \"ep\"\nversion = \"1\"\n[project.scripts]\nep = \"ep.missing_cli:main\"\n[project.entry-points.console_scripts]\nep2 = \"ep.cli2:main\"\n[project.gui-scripts]\ndemo = \"examples.demo:main\"\n[tool.setuptools]\nscript-files = [\"bin/run.sh\"]\n",
             ),
             ("ep/__init__.py", "def lib():\n    return 1\n"),
-            // `examples/` est écarté par la découverte: seule la commande le fait lire.
+            // `examples/` is left out by discovery: only the command makes it read.
             (
                 "examples/demo.py",
                 "import os\n\ndef main():\n    return os.environ[\"DEMO_TOKEN\"]\n",

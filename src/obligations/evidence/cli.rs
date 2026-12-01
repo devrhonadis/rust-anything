@@ -1,48 +1,49 @@
-//! Les ommandes, les drapeaux et les variables d'environnement, liés aux as de CLI.
+//! The commands, flags and environment variables, bound to the CLI cases.
 //!
-//! Un cas est un `args` et un `env.add`. Rien ici ne lance quoi que ce soit: on lit les arguments
-//! enregistrés. Dans le doute, l'obligation reste sans cas.
+//! A case is an `args` and an `env.add`. Nothing here runs anything: the recorded arguments are
+//! read. When in doubt, the obligation stays without a case.
 //!
-//! Un cas n'est lu que si le registre explique chacun de ses jetons avant `--` (`read_case`, la
-//! seule fonction qui en décide). Un cas non lu ne crédite ni commande, ni drapeau, ni variable;
-//! l'obligation qu'il aurait créditée le dit dans sa note. Les conditions, toutes nécessaires:
+//! A case is read only if the registry explains each of its tokens before `--` (`read_case`, the
+//! only function that decides this). An unread case credits no command, no flag and no variable;
+//! the obligation it would have credited says so in its note. The conditions, all necessary:
 //!
-//! - Tout jeton avant `--` qui commence par `-` et fait plus d'un caractère est exactement une
-//!   graphie (nom ou alias) d'un drapeau déclaré pour la portée du cas (les drapeaux globaux et ceux
-//!   de sa commande), ou `--nom=valeur` où `--nom` en est une. Un jeton qui est peut-être la valeur
-//!   d'une option (`--offset -5`, `--host -h`) est donc lui aussi expliqué ou le cas n'est pas lu.
-//! - `--help`, `-h`, `--version`, `-V` (et `--help=…`, `--version=…`) rendent le cas non lu même si
-//!   le registre les déclare: la liste ne fait que retirer, elle n'autorise jamais.
-//! - Quand le registre déclare au moins une commande: des `args` vides ne sont pas lus; un premier
-//!   mot (qui ne commence pas par `-`) doit être une commande ou un alias déclaré; si la commande
-//!   retenue a des sous-commandes, le mot suivant (s'il existe et ne commence pas par `-`) doit en
-//!   être une. Sans commande déclarée, seules les deux premières conditions s'appliquent.
-//! - Quand la portée du cas déclare un positionnel qui prend le reste de la ligne (`detail`
-//!   `positional remainder`: `argparse.REMAINDER`, `"..."`, `PARSER`), aucun jeton d'option ne
-//!   vient après un jeton qui n'en est pas un (au-delà des mots de la commande): ce qui suit un
-//!   mot peut appartenir au positionnel, et le programme sort en 0 sans l'avoir lu.
-//! - Quand la portée du cas déclare une option qui prend le reste de la ligne (`nargs=REMAINDER`,
-//!   `"..."`, `PARSER`, ou un `nargs` illisible: segment `takes the rest of the line` de son
-//!   détail), aucun jeton d'option ne vient après elle. Écrite sans option derrière, elle reste
-//!   créditable.
+//! - Every token before `--` that starts with `-` and is longer than one character is exactly one
+//!   spelling (name or alias) of a flag declared for the case's scope (the global flags and those
+//!   of its command), or `--name=value` where `--name` is one. A token that may be the value of
+//!   an option (`--offset -5`, `--host -h`) is therefore explained too, or the case is not read.
+//! - `--help`, `-h`, `--version`, `-V` (and `--help=…`, `--version=…`) make the case unread even
+//!   if the registry declares them: the list only removes, it never allows.
+//! - When the registry declares at least one command: empty `args` are not read; a first word
+//!   (not starting with `-`) must be a declared command or alias; if the chosen command has
+//!   subcommands, the next word (if it exists and does not start with `-`) must be one of them.
+//!   With no declared command, only the first two conditions apply.
+//! - When the case's scope declares a positional that takes the rest of the line (`detail`
+//!   `positional remainder`: `argparse.REMAINDER`, `"..."`, `PARSER`), no option token comes
+//!   after a token that is not one (beyond the command's words): what follows a word may belong
+//!   to the positional, and the program exits 0 without having read it.
+//! - When the case's scope declares an option that takes the rest of the line
+//!   (`nargs=REMAINDER`, `"..."`, `PARSER`, or an unreadable `nargs`: the segment `takes the
+//!   rest of the line` of its detail), no option token comes after it. Written with no option
+//!   behind it, it can still be credited.
 //!
-//! Ces conditions ne valent que si tout a été lu. Tant que le registre a un site de la famille
-//! `flag` qu'il n'a pas pu énumérer (une déclaration dépaquetée d'une valeur, des `prefix_chars`
-//! autres que `-`, une méthode qu'on ne suit pas...), nulle part dans le registre, aucun drapeau
-//! n'est lié par une règle: ce que veut dire un argument sur cette ligne de commande n'est pas
-//! connu, et chaque forme de plus qu'on saurait lire en laisserait une autre. Les liaisons
-//! déclarées (`rust/obligations-bindings.toml`) restent la sortie; commandes et variables ne
-//! dépendent pas de cette règle.
+//! These conditions hold only if everything was read. While the registry has a site of the
+//! `flag` family that it could not enumerate (a declaration unpacked from a value, `prefix_chars`
+//! other than `-`, a method that is not followed...), anywhere in the registry, no flag is
+//! bound by a rule: what an argument means on this command line is not known, and each extra
+//! form that could be read would leave another one. The declared bindings
+//! (`rust/obligations-bindings.toml`) remain the way out; commands and variables do not
+//! depend on this rule.
 //!
-//! Pour un cas lu:
+//! For a case that is read:
 //!
-//! - Une commande est désignée par les premiers mots de `args`, à partir de `args[0]` et pas
-//!   ailleurs. Un cas dont le premier argument commence par `-` ne désigne aucune commande: on ne
-//!   sait pas si cet argument prend une valeur, donc où la commande commence.
-//! - Un drapeau est compté s'il est écrit seul ou en `--nom=valeur`, avant `--`, et si l'argument
-//!   qui le précède n'est ni une option ni absent de la liste: sinon il peut être la valeur de
-//!   cette option. Aucune exception pour « ce drapeau ne prend pas de valeur ».
-//! - Une variable posée à une valeur vide n'est pas liée.
+//! - A command is named by the first words of `args`, starting at `args[0]` and nowhere else. A
+//!   case whose first argument starts with `-` names no command: it is not known whether that
+//!   argument takes a value, nor therefore where the command starts.
+//! - A flag is counted if it is written alone or as `--name=value`, before `--`, and if the
+//!   argument before it is not an option (or the flag comes first, or that option is written
+//!   `--name=value`): otherwise it may be the value of that option. No exception for "this
+//!   flag takes no value".
+//! - A variable set to an empty value is not bound.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,14 +54,14 @@ use crate::obligations::{Family, Ledger, Obligation};
 
 use super::{Verdict, cite, file_of};
 
-/// Les écritures qui font afficher le programme et s'arrêter.
+/// The spellings that make the program print something and stop.
 const INFORMATIONAL: [&str; 4] = ["--help", "-h", "--version", "-V"];
 
 struct Prepared {
     reference: String,
     args: Vec<String>,
     env: BTreeMap<String, String>,
-    /// Pourquoi le cas n'est pas lu, ou `None` s'il l'est. Seuls les cas lus créditent.
+    /// Why the case is not read, or `None` if it is. Only the cases that are read credit.
     unread: Option<String>,
 }
 
@@ -68,30 +69,30 @@ struct Command {
     id: String,
     file: String,
     name: String,
-    /// Les façons d'écrire la commande: son nom, et chaque alias à la place du dernier mot.
+    /// The ways to write the command: its name, and each alias in place of the last word.
     variants: Vec<Vec<String>>,
 }
 
-/// Un drapeau déclaré: sa commande (aucune s'il est global), son fichier, ses graphies.
+/// A declared flag: its command (none if it is global), its file, its spellings.
 struct Declared {
     scope: Option<String>,
     file: String,
     tokens: Vec<String>,
-    /// Le nom du positionnel quand c'en est un qui peut avaler les options écrites après lui.
+    /// The name of the positional when it is one that can swallow the options written after it.
     remainder: Option<String>,
-    /// C'est une option qui peut avaler les options écrites après elle (`nargs=REMAINDER`...).
+    /// It is an option that can swallow the options written after it (`nargs=REMAINDER`...).
     rest_option: bool,
 }
 
-/// La commande que désigne un cas.
+/// The command that a case names.
 enum Win {
     None,
-    /// Une seule commande, la plus longue; `after` est la position qui suit ses mots.
+    /// A single command, the longest; `after` is the position that follows its words.
     One {
         command: usize,
         after: usize,
     },
-    /// Plusieurs commandes de même longueur: on ne sait pas laquelle.
+    /// Several commands of the same length: it is not known which one.
     Many {
         all: Vec<usize>,
         after: usize,
@@ -102,15 +103,15 @@ pub(super) struct Index {
     cases: Vec<Prepared>,
     commands: Vec<Command>,
     wins: Vec<Win>,
-    /// Combien d'obligations portent le même (portée, nom) de drapeau.
+    /// How many obligations carry the same flag (scope, name).
     flag_names: BTreeMap<(Option<String>, String), usize>,
-    /// Les sites de déclaration de drapeaux que le registre n'a pas pu énumérer (site, raison).
-    /// Tant qu'il y en a un, aucune règle automatique ne lie un drapeau: ce que veut dire un
-    /// argument sur cette ligne de commande n'est pas connu (monde clos, comme pour les routes).
+    /// The flag declaration sites that the registry could not enumerate (site, reason). While
+    /// there is one, no automatic rule binds a flag: what an argument means on this command line
+    /// is not known (closed world, as for routes).
     flag_sites: Vec<(String, String)>,
     declared: Vec<Declared>,
-    /// Pourquoi le registre ne permet pas d'expliquer une ligne de commande qu'aucun cas
-    /// n'enregistre (aucune raison: il le permet).
+    /// Why the registry does not allow explaining a command line that no case records (no
+    /// reason: it allows it).
     closed: Option<String>,
 }
 
@@ -183,10 +184,10 @@ impl Index {
         }
     }
 
-    /// Le registre explique-t-il une ligne de commande qu'aucun cas n'enregistre? `Ok` seulement si
-    /// `read_case` la lirait comme un cas qui sort en 0, et que le registre est fermé sur les
-    /// commandes et les drapeaux. Refus d'abord: `read_case` accepte des mots libres quand aucune
-    /// commande n'est déclarée, donc il faut alors au moins une option déclarée dans la ligne.
+    /// Does the registry explain a command line that no case records? `Ok` only if `read_case`
+    /// would read it as a case that exits 0, and the registry is closed on commands and flags.
+    /// Refusal first: `read_case` accepts free words when no command is declared, so the line
+    /// then needs at least one declared option.
     pub fn explains(&self, args: &[String]) -> Result<(), String> {
         if let Some(why) = &self.closed {
             return Err(why.clone());
@@ -223,7 +224,7 @@ impl Index {
         Ok(())
     }
 
-    /// Les seuls cas qui créditent: ceux que `read_case` a lus.
+    /// The only cases that credit: those that `read_case` read.
     fn read_ones(&self) -> impl Iterator<Item = (usize, &Prepared)> {
         self.cases
             .iter()
@@ -231,8 +232,9 @@ impl Index {
             .filter(|(_, c)| c.unread.is_none())
     }
 
-    /// La note d'une obligation que des cas non lus auraient créditée: le cas et la raison, les
-    /// premiers dans l'ordre trié, puis un compte. `would` dit si le cas l'aurait créditée.
+    /// The note of an obligation that unread cases would have credited: the case and the reason,
+    /// the first ones in sorted order, then a count. `would` says whether the case would have
+    /// credited it.
     fn unread_note(&self, would: impl Fn(usize, &Prepared) -> bool) -> Option<String> {
         let mut found: Vec<String> = self
             .cases
@@ -287,8 +289,8 @@ impl Index {
                 Win::Many { all, .. } => all.contains(&me),
                 Win::None => false,
             };
-            // Un cas qui met une option en tête n'a pas de fenêtre: on le nomme si la commande
-            // (ou un alias) figure parmi ses arguments avant `--`.
+            // A case that puts an option first has no window: it is named if the command (or an
+            // alias) appears among its arguments before `--`.
             by_window || (starts_with_option(&c.args) && names_command(&self.commands[me], &c.args))
         });
         let note = if !ambiguous.is_empty() {
@@ -307,8 +309,8 @@ impl Index {
     pub fn flag(&self, o: &Obligation) -> Verdict {
         let candidate = Some(flag_candidate(o));
         let uncovered = |note: String| Verdict::uncovered(note, candidate.clone());
-        // Refus d'abord: un site de drapeau non lu, où que ce soit dans le registre (un parseur
-        // peut être construit à travers plusieurs fichiers), ôte toute liaison automatique.
+        // Refusal first: an unread flag site, anywhere in the registry (a parser can be built
+        // across several files), removes every automatic binding.
         if let Some((site, reason)) = self.flag_sites.first() {
             let more = self.flag_sites.len() - 1;
             let and = if more > 0 {
@@ -359,7 +361,8 @@ impl Index {
                 "its command `{s}` is not one the ledger lists: bind a case"
             ));
         }
-        // La tranche d'arguments où le drapeau se lit pour ce cas, ou `None` s'il n'y est pas.
+        // The slice of arguments where the flag is read for this case, or `None` if it is not
+        // there.
         let slice = |i: usize, case: &Prepared| -> Option<Vec<String>> {
             match (&scope, &self.wins[i]) {
                 (None, _) => Some(case.args.clone()),
@@ -438,9 +441,8 @@ impl Index {
     }
 }
 
-/// Pourquoi les commandes et les drapeaux du registre ne permettent pas d'expliquer une ligne de
-/// commande: une famille absente ou ouverte (`partial`, `unknown`), ou un site non lu. `None`: ils
-/// le permettent.
+/// Why the registry's commands and flags do not allow explaining a command line: a family that
+/// is absent or open (`partial`, `unknown`), or an unread site. `None`: they allow it.
 fn closed_reason(ledger: &Ledger) -> Option<String> {
     for family in [Family::Command, Family::Flag] {
         match ledger.families.iter().find(|f| f.family == family) {
@@ -465,9 +467,9 @@ fn closed_reason(ledger: &Ledger) -> Option<String> {
     None
 }
 
-/// Un cas est-il lu? `Ok` seulement si le registre explique chacun de ses jetons avant `--`; sinon
-/// la raison. C'est la seule fonction qui en décide, écrite refus d'abord: rien n'est lu tant
-/// qu'une condition n'est pas remplie.
+/// Is a case read? `Ok` only if the registry explains each of its tokens before `--`; otherwise
+/// the reason. This is the only function that decides it, written refusal first: nothing is read
+/// until a condition is met.
 fn read_case(
     commands: &[Command],
     flags: &[Declared],
@@ -475,8 +477,8 @@ fn read_case(
     args: &[String],
     win: &Win,
 ) -> Result<(), String> {
-    // 0. Un cas ne prouve rien s'il n'enregistre pas la sortie 0: un programme qui échoue n'a
-    // pas exercé ce que ses arguments désignent.
+    // 0. A case proves nothing if it does not record exit 0: a program that fails did not
+    // exercise what its arguments name.
     match status {
         RecordedStatus::Code(0) => {}
         RecordedStatus::Code(c) => return Err(format!("it records exit code {c}")),
@@ -485,16 +487,16 @@ fn read_case(
         RecordedStatus::Skipped => return Err("it is skipped".to_string()),
     }
     let before = before_separator(args);
-    // 2. Aide et version: la liste retire, elle n'autorise jamais.
+    // 2. Help and version: the list removes, it never allows.
     if let Some(a) = before.iter().find(|a| informational(a)) {
         return Err(format!("`{a}` is a help or version spelling"));
     }
-    // 3. Mots de commande, quand le registre en déclare.
+    // 3. Command words, when the registry declares any.
     if !commands.is_empty() {
         if before.is_empty() {
             return Err("it has no arguments before `--`".to_string());
         }
-        // Un cas qui met une option avant la commande ne désigne aucune commande: pas lu.
+        // A case that puts an option before the command names no command: not read.
         if starts_with_option(args) {
             return Err("it puts an option before the command".to_string());
         }
@@ -519,10 +521,10 @@ fn read_case(
             }
         }
     }
-    // 1. Options: chacune est une graphie déclarée pour la portée du cas.
+    // 1. Options: each one is a spelling declared for the case's scope.
     let mut spellings: BTreeSet<&str> = BTreeSet::new();
     let mut swallowing: Option<&str> = None;
-    // Les graphies des options de la portée qui prennent le reste de la ligne.
+    // The spellings of the scope's options that take the rest of the line.
     let mut rest_options: BTreeSet<&str> = BTreeSet::new();
     for f in flags {
         let in_scope = match (&f.scope, win) {
@@ -556,9 +558,10 @@ fn read_case(
             return Err(format!("`{a}` is not a declared option"));
         }
     }
-    // 5. Une option qui prend le reste de la ligne (`nargs=argparse.REMAINDER`) avale les options
-    // écrites après elle: `build --rest a --fast` sort en 0 sans que `--fast` ait été lu. Seule
-    // la première écriture compte; rien d'option après elle, l'option reste créditable.
+    // 5. An option that takes the rest of the line (`nargs=argparse.REMAINDER`) swallows the
+    // options written after it: `build --rest a --fast` exits 0 without `--fast` having been
+    // read. Only the first occurrence counts; with no option after it, the option can still be
+    // credited.
     if let Some(at) = before.iter().position(|a| {
         let name = if a.starts_with("--") {
             a.split_once('=').map_or(a.as_str(), |(n, _)| n)
@@ -575,9 +578,10 @@ fn read_case(
             before[at]
         ));
     }
-    // 4. Un positionnel qui prend le reste de la ligne (`argparse.REMAINDER`) avale les options
-    // écrites après un mot: `build src x --fast` sort en 0 sans que `--fast` ait été lu. Trop
-    // prudent à dessein (`--out f --fast` est refusé aussi): dans le doute, le cas n'est pas lu.
+    // 4. A positional that takes the rest of the line (`argparse.REMAINDER`) swallows the options
+    // written after a word: `build src x --fast` exits 0 without `--fast` having been read.
+    // Overcautious on purpose (`--out f --fast` is refused too): when in doubt, the case is not
+    // read.
     if let Some(rest) = swallowing {
         let words = match win {
             Win::One { after, .. } | Win::Many { after, .. } => *after,
@@ -593,7 +597,7 @@ fn read_case(
     Ok(())
 }
 
-/// Un jeton d'option (`-x`, `--x`) vient-il après un jeton qui n'en est pas un?
+/// Does an option token (`-x`, `--x`) come after a token that is not one?
 fn option_after_plain_word(tokens: &[String]) -> bool {
     let mut plain = false;
     for t in tokens {
@@ -608,14 +612,14 @@ fn option_after_plain_word(tokens: &[String]) -> bool {
     false
 }
 
-/// Le mot d'un positionnel écrit `<rest...>`, `[rest]`, `<rest>`.
+/// The word of a positional written `<rest...>`, `[rest]`, `<rest>`.
 fn positional_word(name: &str) -> String {
     name.trim_matches(|c| matches!(c, '<' | '>' | '[' | ']'))
         .trim_end_matches("...")
         .to_string()
 }
 
-/// Le nom de la commande, ou un de ses alias, figure-t-il avant `--` dans ces arguments?
+/// Does the command's name, or one of its aliases, appear before `--` in these arguments?
 fn names_command(c: &Command, args: &[String]) -> bool {
     let before = before_separator(args);
     c.variants
@@ -623,12 +627,12 @@ fn names_command(c: &Command, args: &[String]) -> bool {
         .any(|v| !v.is_empty() && before.windows(v.len()).any(|w| w == v.as_slice()))
 }
 
-/// Le drapeau `scope` du fichier `file` est-il celui de cette commande?
+/// Is the flag `scope` of the file `file` the one of this command?
 fn in_command(c: &Command, file: &str, scope: &str) -> bool {
     c.file == file && c.name == scope
 }
 
-/// Une écriture d'aide ou de version, seule ou en `--nom=valeur`?
+/// A help or version spelling, alone or as `--name=value`?
 fn informational(arg: &str) -> bool {
     let name = if arg.starts_with("--") {
         arg.split_once('=').map_or(arg, |(n, _)| n)
@@ -638,16 +642,16 @@ fn informational(arg: &str) -> bool {
     INFORMATIONAL.contains(&name)
 }
 
-/// Ce qui ne va pas après les `after` premiers mots, quand ceux-ci ont des sous-commandes déclarées.
+/// What is wrong after the first `after` words, when those have declared subcommands.
 enum Subcommand<'a> {
-    /// Aucun mot ne suit: fin des arguments, option ou `--`.
+    /// No word follows: end of the arguments, an option or `--`.
     Missing,
-    /// Le mot qui suit n'est pas une sous-commande déclarée.
+    /// The word that follows is not a declared subcommand.
     Undeclared(&'a str),
 }
 
-/// Les sous-commandes déclarées sous ces mots sont-elles satisfaites par ce qui suit? `None` si les
-/// mots n'ont aucune sous-commande déclarée, ou si le mot suivant en est une.
+/// Are the subcommands declared under these words satisfied by what follows? `None` if the
+/// words have no declared subcommand, or if the next word is one.
 fn subcommand_problem<'a>(
     commands: &[Command],
     args: &'a [String],
@@ -662,7 +666,7 @@ fn subcommand_problem<'a>(
     if subs.is_empty() {
         return None;
     }
-    // Un mot qui manque, une option ou `--` à cette place: la sous-commande est absente.
+    // A missing word, an option or `--` in that place: the subcommand is absent.
     let next = match before_separator(args).get(after) {
         Some(next) if !next.starts_with('-') => next,
         _ => return Some(Subcommand::Missing),
@@ -673,19 +677,19 @@ fn subcommand_problem<'a>(
     Some(Subcommand::Undeclared(next.as_str()))
 }
 
-/// Les arguments avant `--`.
+/// The arguments before `--`.
 fn before_separator(args: &[String]) -> &[String] {
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
     &args[..end]
 }
 
-/// Le premier argument est-il une option (`-x`, `--x`, `--`), et non un mot ou un `-` seul?
+/// Is the first argument an option (`-x`, `--x`), and not a word, `--` or a lone `-`?
 fn starts_with_option(args: &[String]) -> bool {
     args.first()
         .is_some_and(|a| a.starts_with('-') && a.len() > 1 && a != "--")
 }
 
-/// La commande que désignent les premiers mots de `args`, lus à partir de `args[0]`.
+/// The command named by the first words of `args`, read from `args[0]`.
 fn win(commands: &[Command], args: &[String]) -> Win {
     if args.is_empty() || starts_with_option(args) {
         return Win::None;
@@ -721,7 +725,7 @@ fn win(commands: &[Command], args: &[String]) -> Win {
     }
 }
 
-/// Les commandes du même fichier qui portent le nom `scope`.
+/// The commands of the same file that carry the name `scope`.
 fn scope_commands(commands: &[Command], o: &Obligation, scope: &str) -> Vec<usize> {
     let file = file_of(o);
     commands
@@ -732,20 +736,20 @@ fn scope_commands(commands: &[Command], o: &Obligation, scope: &str) -> Vec<usiz
         .collect()
 }
 
-/// Ce que `flag_hit` trouve d'un drapeau dans des arguments.
+/// What `flag_hit` finds of a flag in some arguments.
 #[derive(Debug, PartialEq, Eq)]
 enum Hit {
-    /// Écrit là où il ne peut pas être la valeur d'une autre option.
+    /// Written where it cannot be the value of another option.
     Named,
-    /// Écrit, mais seulement juste après une option qui pourrait le prendre comme valeur.
+    /// Written, but only right after an option that could take it as a value.
     AfterOption,
     Absent,
 }
 
-/// Un des spellings est-il passé en argument, seul ou en `--nom=valeur`, avant `--`? L'argument qui
-/// le précède ne doit pas être une option (sauf `--nom=valeur`, qui porte déjà sa valeur): sinon
-/// c'est peut-être la valeur de cette option. Le premier argument de la tranche n'a pas de
-/// précédent.
+/// Is one of the spellings passed as an argument, alone or as `--name=value`, before `--`? The
+/// argument before it must not be an option (except `--name=value`, which already carries its
+/// value): otherwise it may be the value of that option. The first argument of the slice has no
+/// predecessor.
 fn flag_hit(args: &[String], tokens: &[String]) -> Hit {
     let args = before_separator(args);
     let mut after_option = false;
@@ -775,7 +779,7 @@ fn flag_hit(args: &[String], tokens: &[String]) -> Hit {
     }
 }
 
-/// Les façons d'écrire une commande: son nom, et chaque alias à la place de son dernier mot.
+/// The ways to write a command: its name, and each alias in place of its last word.
 fn variants(o: &Obligation) -> Vec<Vec<String>> {
     let words: Vec<String> = o.name.split_whitespace().map(str::to_string).collect();
     let mut out = vec![words.clone()];
@@ -790,7 +794,7 @@ fn variants(o: &Obligation) -> Vec<Vec<String>> {
     out
 }
 
-/// Les alias que le détail d'une commande déclare: `alias s, t` (TS) ou `aliases: a, b` (Python).
+/// The aliases that a command's detail declares: `alias s, t` (TS) or `aliases: a, b` (Python).
 fn aliases(o: &Obligation) -> Vec<String> {
     let mut out = Vec::new();
     for segment in o.detail.as_deref().unwrap_or_default().split("; ") {
@@ -810,8 +814,8 @@ fn aliases(o: &Obligation) -> Vec<String> {
     out
 }
 
-/// La commande de portée et le nom d'un drapeau, lus dans son identifiant
-/// (`flag:<fichier>#<commande>/<nom>` ou `flag:<fichier>#<nom>`, suffixe `~N` écarté).
+/// The scope command and the name of a flag, read from its id
+/// (`flag:<file>#<command>/<name>` or `flag:<file>#<name>`, suffix `~N` dropped).
 fn scope_and_name(o: &Obligation) -> (Option<String>, String) {
     let file = file_of(o);
     let rest =
@@ -827,7 +831,7 @@ fn scope_and_name(o: &Obligation) -> (Option<String>, String) {
     }
 }
 
-/// Les mots de forme `-x` du nom et du détail d'un drapeau: ses façons de s'écrire.
+/// The words of the form `-x` in the name and detail of a flag: its ways of being written.
 fn tokens(o: &Obligation) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let detail = o.detail.as_deref().unwrap_or_default();
@@ -841,8 +845,8 @@ fn tokens(o: &Obligation) -> Vec<String> {
     out
 }
 
-/// Le marqueur de valeur d'un drapeau: `<n>` ou `[x]` (commander), `(number)` (yargs). Python n'en
-/// donne pas. Il ne sert qu'à écrire la ligne candidate: la règle de liaison ne s'en sert pas.
+/// The value marker of a flag: `<n>` or `[x]` (commander), `(number)` (yargs). Python gives
+/// none. It is used only to write the candidate line: the binding rule does not use it.
 fn value_marker(o: &Obligation) -> Option<String> {
     o.detail
         .as_deref()
@@ -957,15 +961,15 @@ mod tests {
     #[test]
     fn a_flag_right_after_an_option_may_be_its_value() {
         let toks = a(&["--port"]);
-        // Juste après une autre option: c'est peut-être sa valeur.
+        // Right after another option: it may be its value.
         assert_eq!(
             flag_hit(&a(&["d", "--host", "--port"]), &toks),
             Hit::AfterOption
         );
-        // Après une valeur ou après `--nom=valeur`, le drapeau est bien un drapeau.
+        // After a value or after `--name=value`, the flag is a real flag.
         assert_eq!(flag_hit(&a(&["--host", "h", "--port"]), &toks), Hit::Named);
         assert_eq!(flag_hit(&a(&["--host=h", "--port"]), &toks), Hit::Named);
-        // Un seul emplacement libre suffit.
+        // One free place is enough.
         assert_eq!(
             flag_hit(&a(&["--host", "--port", "x", "--port"]), &toks),
             Hit::Named
@@ -982,7 +986,7 @@ mod tests {
         }
     }
 
-    /// Une option déclarée qui prend le reste de la ligne.
+    /// A declared option that takes the rest of the line.
     fn rest_decl(scope: Option<&str>, file: &str, tokens: &[&str]) -> Declared {
         Declared {
             rest_option: true,
@@ -1062,7 +1066,7 @@ mod tests {
             &["serve", "--rest", "--verbose"],
             &["serve", "--rest=x", "--port", "1"],
             &["serve", "-r", "x", "-v"],
-            // L'option qui la précède ne change rien: ce qui suit `--rest` est à elle.
+            // The option before it changes nothing: what follows `--rest` is its own.
             &["serve", "--port", "1", "--rest", "x", "--host", "h"],
         ] {
             let why = refused(args);
@@ -1071,8 +1075,8 @@ mod tests {
                 "{args:?}: {why}"
             );
         }
-        // Rien d'option après elle, rien après `--`, ou une option qui n'est pas la sienne
-        // avant elle: le cas est lu.
+        // No option after it, nothing after `--`, or an option that is not its own before
+        // it: the case is read.
         for args in [
             &["serve", "--rest", "x", "y"][..],
             &["serve", "--rest"],
@@ -1082,7 +1086,7 @@ mod tests {
         ] {
             assert_eq!(read(&commands, &flags, args), Ok(()), "{args:?}");
         }
-        // Une autre commande n'est pas concernée par une option de `serve`.
+        // Another command is not concerned by an option of `serve`.
         assert_eq!(
             read(&commands, &flags, &["db", "migrate", "--steps", "1", "-v"]),
             Ok(())
@@ -1095,7 +1099,7 @@ mod tests {
         flags.push(rest_decl(None, "a", &["--rest"]));
         assert!(read(&commands, &flags, &["serve", "--rest", "x", "-v"]).is_err());
         assert_eq!(read(&commands, &flags, &["serve", "--rest", "x"]), Ok(()));
-        // Sans commande déclarée aussi.
+        // Without a declared command too.
         let global = vec![
             rest_decl(None, "a", &["--rest"]),
             decl(None, "a", &["--fast"]),
@@ -1111,9 +1115,9 @@ mod tests {
         assert!(marked(Some("-r; takes the rest of the line")));
         assert!(!marked(Some("-r")));
         assert!(!marked(None));
-        // Le segment doit être exact: un alias ou un type qui y ressemble n'en est pas un.
+        // The segment must be exact: an alias or a type that looks like it is not one.
         assert!(!marked(Some("takes the rest of the line today")));
-        // Ses alias restent des graphies de l'option.
+        // Its aliases remain spellings of the option.
         let o = flag(
             "flag:a#--rest",
             "--rest",
@@ -1129,8 +1133,8 @@ mod tests {
         assert_eq!(positional_word("<rest>"), "rest");
     }
 
-    /// Le registre des tests: `serve` et `db` avec `db migrate`, un drapeau global `--verbose`/`-v`,
-    /// `--port`/`-p` pour `serve`, et `--helpful` déclaré nulle part.
+    /// The registry of the tests: `serve` and `db` with `db migrate`, a global flag
+    /// `--verbose`/`-v`, `--port`/`-p` for `serve`, and `--helpful` declared nowhere.
     fn registry() -> (Vec<Command>, Vec<Declared>) {
         (
             vec![
@@ -1282,8 +1286,8 @@ mod tests {
 
     #[test]
     fn a_flag_scoped_to_a_command_the_registry_does_not_list_is_not_declared() {
-        // Le registre a un drapeau de portée `serve` mais aucune commande: aucune fenêtre, donc
-        // le drapeau n'est déclaré pour aucun cas.
+        // The registry has a flag scoped to `serve` but no command: no window, so the flag is
+        // declared for no case.
         let flags = vec![decl(Some("serve"), "a", &["--port"])];
         assert!(read(&[], &flags, &["--port", "1"]).is_err());
         let global = vec![decl(None, "a", &["--port"])];

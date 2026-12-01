@@ -1,5 +1,5 @@
-//! `click`: groupes, commandes et options, résolus à la fin du fichier parce qu'un groupe peut
-//! recevoir ses commandes par `add_command` après coup.
+//! `click`: groups, commands and options, resolved at the end of the file because a group can
+//! receive its commands through `add_command` after the fact.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,19 +10,19 @@ use super::{Ctx, FlagDecl, Value, Var, flag_names, positional_name};
 use crate::lang::syntax::{line, named_children};
 use crate::obligations::Family;
 
-/// Une commande ou un groupe click défini par une fonction décorée.
+/// A click command or group defined by a decorated function.
 pub(super) struct Object {
     key: String,
     group: bool,
     name: String,
     detail: Option<String>,
     line: u32,
-    /// La clé du groupe qui la contient, quand on la connaît.
+    /// The key of the group that contains it, when known.
     parent: Option<String>,
     flags: Vec<FlagDecl>,
 }
 
-/// Une commande ajoutée à un groupe par `add_command` avec un nom littéral.
+/// A command added to a group by `add_command` with a literal name.
 struct Added {
     parent: String,
     name: String,
@@ -34,21 +34,21 @@ pub(super) struct State {
     objects: Vec<Object>,
     added: Vec<Added>,
     add_command_seen: bool,
-    /// Les commandes appelées dans le fichier, hors de toute fonction: `hello()`, `hello.main()`.
+    /// The commands called in the file, outside any function: `hello()`, `hello.main()`.
     called: HashSet<usize>,
 }
 
-/// Les paquets qui offrent l'interface de click sous un autre nom.
+/// The packages that offer click's interface under another name.
 const CLICK_PACKAGES: &[&str] = &["click", "rich_click", "asyncclick"];
 
-/// `help_option_names` d'un groupe vaut aussi pour ses sous-commandes, où on ne le liste pas.
+/// `help_option_names` of a group also applies to its subcommands, where it is not listed.
 const GROUP_HELP: &str = "help_option_names of a group also name the help options of its subcommands; they are not listed there";
 
-/// Les clés de `context_settings` (`click.Context`) sans effet sur les options acceptées ni sur
-/// leurs noms: `obj` (un objet du programme), `default_map` (des valeurs par défaut),
-/// `terminal_width`, `max_content_width`, `color` et `show_default` (la mise en forme de
-/// l'aide), `resilient_parsing` (taire les erreurs pendant la complétion) et
-/// `allow_interspersed_args` (l'ordre des arguments, pas leurs noms).
+/// The keys of `context_settings` (`click.Context`) with no effect on the accepted options or
+/// on their names: `obj` (an object of the program), `default_map` (default values),
+/// `terminal_width`, `max_content_width`, `color` and `show_default` (the layout of the
+/// help), `resilient_parsing` (silence errors during completion) and
+/// `allow_interspersed_args` (the order of the arguments, not their names).
 const CONTEXT_INERT: &[&str] = &[
     "obj",
     "default_map",
@@ -60,11 +60,11 @@ const CONTEXT_INERT: &[&str] = &[
     "allow_interspersed_args",
 ];
 
-/// Les suffixes que click 8.2 retire du nom d'une commande tiré d'un nom de fonction.
+/// The suffixes that click 8.2 removes from a command name derived from a function name.
 const TRIMMED_SUFFIXES: &[&str] = &["_command", "_cmd", "_group", "_grp"];
 
 impl<'t> Ctx<'t> {
-    /// La fonction `definition` est peut-être une commande click.
+    /// The function `definition` may be a click command.
     pub(super) fn click_decorated(&mut self, definition: Node<'t>, decorators: &[Node<'t>]) {
         if definition.kind() != "function_definition" {
             return;
@@ -117,7 +117,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le rôle d'un décorateur pour une fonction qui est une commande click.
+    /// The role of a decorator for a function that is a click command.
     fn click_role(&self, target: Node<'t>) -> Role {
         let qualified = self.qualify(target);
         if let Some(q) = qualified.as_deref()
@@ -138,14 +138,14 @@ impl<'t> Ctx<'t> {
                 | "confirmation_option"
                 | "help_option" => Role::Option(last(q).to_string()),
                 "argument" => Role::Argument,
-                // Les décorateurs qui passent le contexte ou un objet, et la mise en forme de
-                // l'aide de rich-click: rien sur la ligne de commande.
+                // The decorators that pass the context or an object, and rich-click's help
+                // formatting: nothing on the command line.
                 name if name.starts_with("pass_")
                     || matches!(name, "make_pass_decorator" | "rich_config") =>
                 {
                     Role::Neutral
                 }
-                // Tout autre décorateur de click peut ajouter des options: un site.
+                // Any other click decorator may add options: a site.
                 _ => Role::Custom,
             };
         }
@@ -158,8 +158,8 @@ impl<'t> Ctx<'t> {
                     return role;
                 }
             }
-            // Ni click ni typer dans le fichier, sur un objet importé: une commande qu'on ne
-            // sait pas lire.
+            // Neither click nor typer in the file, on an imported object: a command that
+            // cannot be read.
             if !self.click_imported() && !self.imports.has("typer") && self.is_received(receiver) {
                 return Role::Foreign(self.text(receiver).to_string());
             }
@@ -178,8 +178,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `@receveur.command()` est une commande click quand le receveur en est un groupe, ou qu'il
-    /// vient d'ailleurs dans un fichier qui importe click.
+    /// `@receiver.command()` is a click command when the receiver is a group, or when it comes
+    /// from elsewhere in a file that imports click.
     fn click_member(&self, receiver: Node<'t>, group: bool) -> Role {
         match self.value_of(receiver) {
             Value::Known(Var::Click(index)) => Role::Declares {
@@ -247,18 +247,18 @@ impl<'t> Ctx<'t> {
         self.set_var(tracked, Var::Click(index));
     }
 
-    /// `context_settings` et `cls=`: ce qu'ils changent aux options de la commande.
+    /// `context_settings` and `cls=`: what they change in the options of the command.
     ///
-    /// - `ignore_unknown_options`, `allow_extra_args`: des arguments non déclarés passent, un
+    /// - `ignore_unknown_options`, `allow_extra_args`: undeclared arguments get through, a
     ///   site;
-    /// - `auto_envvar_prefix`: chaque option lit une variable, un site sur `env`;
-    /// - `help_option_names`: les options d'aide, rendues nommées quand c'est une liste de
-    ///   littéraux;
-    /// - `token_normalize_func`: les options sont reconnues sous d'autres graphies, un site;
-    /// - les clés de `CONTEXT_INERT`, sans effet sur les noms;
-    /// - toute autre clé, une clé ou une valeur non littérale: un site.
+    /// - `auto_envvar_prefix`: each option reads a variable, a site on `env`;
+    /// - `help_option_names`: the help options, listed by name when it is a list of
+    ///   literals;
+    /// - `token_normalize_func`: options are recognised under other spellings, a site;
+    /// - the keys of `CONTEXT_INERT`, with no effect on the names;
+    /// - any other key, or a key or value that is not a literal: a site.
     ///
-    /// `cls=` d'une classe qui n'est pas de click peut ajouter ou renommer commandes et options.
+    /// `cls=` of a class that is not click's may add or rename commands and options.
     pub(super) fn click_settings(&mut self, args: &Args<'t>, at: u32) -> Vec<FlagDecl> {
         let mut help = Vec::new();
         if let Some(settings) = args.keyword("context_settings") {
@@ -279,8 +279,8 @@ impl<'t> Ctx<'t> {
         help
     }
 
-    /// Les entrées de `context_settings`: un dictionnaire, `dict(...)`, ou un nom affecté une
-    /// fois au niveau du module à l'un des deux.
+    /// The entries of `context_settings`: a dictionary, `dict(...)`, or a name assigned once at
+    /// module level to one of the two.
     fn context_settings(&mut self, settings: Node<'t>, at: u32) -> Vec<FlagDecl> {
         let settings = if settings.kind() == "identifier" {
             self.module_assignment(self.text(settings))
@@ -379,10 +379,10 @@ impl<'t> Ctx<'t> {
         help
     }
 
-    /// Les drapeaux d'un `@click.option(...)` ou d'un des décorateurs d'option tout faits de
-    /// click: `version_option` (`--version`; son premier argument positionnel est la version),
-    /// `password_option` (`--password`), `confirmation_option` (`--yes`) et `help_option`
-    /// (`--help`), sous les noms passés en argument quand il y en a.
+    /// The flags of a `@click.option(...)` or of one of click's ready-made option decorators:
+    /// `version_option` (`--version`; its first positional argument is the version),
+    /// `password_option` (`--password`), `confirmation_option` (`--yes`) and `help_option`
+    /// (`--help`), under the names passed as arguments when there are any.
     fn click_option(&mut self, kind: &str, call: Option<Node<'t>>, at: u32) -> Vec<FlagDecl> {
         let args = call.map(|c| Args::read(c, self.source)).unwrap_or_default();
         self.click_envvars(&args, at);
@@ -430,15 +430,15 @@ impl<'t> Ctx<'t> {
             .collect()
     }
 
-    /// `@click.argument("name")`: un paramètre positionnel, nommé comme dans le code.
+    /// `@click.argument("name")`: a positional parameter, named as in the code.
     fn click_argument(&mut self, call: Option<Node<'t>>, at: u32) -> Vec<FlagDecl> {
         let args = call.map(|c| Args::read(c, self.source)).unwrap_or_default();
         self.click_envvars(&args, at);
         let name = args
             .get(0, "name")
             .and_then(|n| literal_string(n, self.source));
-        // `required=False` ou une valeur par défaut rendent l'argument facultatif; `nargs=-1`
-        // (ou plus d'une valeur) en fait une liste.
+        // `required=False` or a default value make the argument optional; `nargs=-1` (or more
+        // than one value) makes it a list.
         let optional = args
             .keyword("required")
             .is_some_and(|n| self.text(n) == "False")
@@ -460,7 +460,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `envvar="NAME"` ou `envvar=["A", "B"]`: l'option lit ces variables.
+    /// `envvar="NAME"` or `envvar=["A", "B"]`: the option reads these variables.
     pub(super) fn click_envvars(&mut self, args: &Args<'t>, at: u32) {
         let Some(node) = args.keyword("envvar") else {
             return;
@@ -515,8 +515,8 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// `hello()`, `hello(args=...)` ou `hello.main(...)` au chargement du module (hors de toute
-    /// fonction, ou dans une fonction que le module appelle): la commande est le programme.
+    /// `hello()`, `hello(args=...)` or `hello.main(...)` when the module loads (outside any
+    /// function, or in a function the module calls): the command is the program.
     fn click_called(&mut self, call: Node<'t>) {
         let Some(function) = call.child_by_field_name("function") else {
             return;
@@ -566,10 +566,10 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Range les commandes et les options. Un groupe racine donne des options globales. Une
-    /// commande sans groupe dans le fichier n'est jamais une Command: appelée dans le fichier, elle
-    /// est le programme et ses options n'ont pas de portée; sinon son rattachement est ailleurs
-    /// (`add_command` d'un autre fichier, point d'entrée) et ses options portent son nom.
+    /// Files the commands and the options. A root group gives global options. A command with
+    /// no group in the file is never a Command: called in the file, it is the program and its
+    /// options have no scope; otherwise its attachment is elsewhere (`add_command` of another
+    /// file, an entry point) and its options carry its name.
     pub(super) fn click_finish(&mut self) {
         let state = std::mem::take(&mut self.click);
         let by_key: HashMap<&str, usize> = state
@@ -669,17 +669,17 @@ enum Role {
         parent: Option<String>,
     },
     Option(String),
-    /// `@click.argument("nom")`: un paramètre positionnel.
+    /// `@click.argument("name")`: a positional parameter.
     Argument,
     Neutral,
-    /// Un décorateur qui n'est pas de click et peut ajouter des options.
+    /// A decorator that is not click's and may add options.
     Custom,
-    /// `@objet.command()` sur un objet importé, sans click ni typer dans le fichier.
+    /// `@object.command()` on an imported object, with neither click nor typer in the file.
     Foreign(String),
     Other,
 }
 
-/// `receveur.methode` d'un décorateur sans appel: le receveur et la méthode.
+/// `receiver.method` of a decorator without a call: the receiver and the method.
 fn method_call_of<'t>(target: Node<'t>, source: &str) -> Option<(Node<'t>, String)> {
     if target.kind() != "attribute" {
         return None;
@@ -688,7 +688,7 @@ fn method_call_of<'t>(target: Node<'t>, source: &str) -> Option<(Node<'t>, Strin
     Some((target.child_by_field_name("object")?, method.to_string()))
 }
 
-/// Le nom que click tire d'un nom de fonction: minuscules, `_` devient `-`.
+/// The name click derives from a function name: lowercase, `_` becomes `-`.
 fn derived(function: &str) -> (String, Option<String>) {
     let name = function.to_lowercase().replace('_', "-");
     let trimmed = TRIMMED_SUFFIXES
@@ -699,8 +699,8 @@ fn derived(function: &str) -> (String, Option<String>) {
 }
 
 impl<'t> Ctx<'t> {
-    /// Une classe qui étend une commande ou un groupe de click (ou de Typer): `get_command`,
-    /// `list_commands` ou `parse_args` y fournissent des commandes et des options qu'on ne lit pas.
+    /// A class that extends a click (or Typer) command or group: `get_command`,
+    /// `list_commands` or `parse_args` supply commands and options there that are not read.
     pub(super) fn click_class(&mut self, class: Node<'t>) {
         let Some(bases) = class.child_by_field_name("superclasses") else {
             return;
@@ -729,7 +729,7 @@ impl<'t> Ctx<'t> {
         }
     }
 
-    /// Le fichier importe click ou un paquet qui en reprend l'interface.
+    /// The file imports click or a package that reuses its interface.
     pub(super) fn click_imported(&self) -> bool {
         CLICK_PACKAGES.iter().any(|m| self.imports.has(m))
     }

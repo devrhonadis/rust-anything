@@ -1033,9 +1033,9 @@ fn wired_with_glue(glue: &str, body: Option<&str>) -> PathBuf {
     for dir in ["rust/app", "rust/cheat-rs"] {
         sh(&repo.join(dir), "cargo", &["fmt"]);
     }
-    // Ces tests portent sur ce que `lift` refuse après le registre d'obligations (le balayage des
-    // échappatoires, le rejeu sans l'original) : les obligations sont décidées, comme une
-    // personne le ferait, pour que le refus observé soit bien celui que le test nomme.
+    // These tests are about what `lift` refuses after the obligation registry (the sweep for
+    // escape hatches, the replay without the original): the obligations are decided, as a person
+    // would, so that the refusal observed is the one the test names.
     common::decide_obligations(&repo);
     repo
 }
