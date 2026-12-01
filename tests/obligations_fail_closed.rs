@@ -341,7 +341,7 @@ fn files_of_another_language_and_skipped_folders_below_source_are_gaps() {
             ("package.json", PACKAGE),
             ("src/a.ts", "export const a = 1\n"),
             ("scripts/tool.py", "print('x')\n"),
-            ("src/build/inner.ts", "export const hidden = 1\n"),
+            ("src/fixtures/inner.ts", "export const hidden = 1\n"),
             ("dist/out.js", "exports.x = 1\n"),
         ],
     );
@@ -355,10 +355,105 @@ fn files_of_another_language_and_skipped_folders_below_source_are_gaps() {
     );
     assert!(
         lost.iter()
-            .any(|(s, r)| s.starts_with("src/build/inner.ts") && r.contains("`build`"))
+            .any(|(s, r)| s.starts_with("src/fixtures/inner.ts") && r.contains("`fixtures`"))
     );
     // The top-level `dist` is build output, not a hole.
     assert!(!lost.iter().any(|(s, _)| s.starts_with("dist/")));
+}
+
+/// Discovery skips a build-output name only at the root or beside a `package.json`
+/// (`src/commands/build` is code). The registry asks discovery's own rule, so it reads what
+/// discovery reads and reports what discovery leaves out.
+#[test]
+fn a_build_output_name_is_skipped_only_at_the_root_or_beside_a_manifest() {
+    let repo = Repo::new(
+        "output-names",
+        &[
+            ("package.json", PACKAGE),
+            ("src/a.ts", "export const a = 1\n"),
+            ("src/build/inner.ts", "export const built = 1\n"),
+            (
+                "packages/x/package.json",
+                r#"{"name":"x","version":"1.0.0"}"#,
+            ),
+            ("packages/x/index.ts", "export const x = 1\n"),
+            ("packages/x/dist/inner.ts", "export const hidden = 1\n"),
+        ],
+    );
+    let ledger = repo.ledger();
+    let exports = ids(&ledger, Family::Export);
+    let lost = unresolved(&ledger, Family::Export);
+    // `src/build` has no manifest beside it: it is read, and nothing calls it skipped.
+    assert!(
+        exports.contains(&"export:src/build/inner.ts#built"),
+        "{exports:?}"
+    );
+    assert!(
+        !lost.iter().any(|(s, _)| s.starts_with("src/build/")),
+        "{lost:?}"
+    );
+    // `packages/x/dist` sits beside a manifest: not read, and reported, since its parent holds
+    // source.
+    assert!(
+        !exports.iter().any(|id| id.contains("packages/x/dist/")),
+        "{exports:?}"
+    );
+    assert!(
+        lost.iter()
+            .any(|(s, r)| s.starts_with("packages/x/dist/inner.ts") && r.contains("`dist`")),
+        "{lost:?}"
+    );
+}
+
+/// `target` is a build-output name like the others: discovery reads `src/target` as code, so the
+/// registry follows an import into it and looks for gaps there; a `target` at the root stays
+/// outside every walk.
+#[test]
+fn a_target_folder_that_discovery_reads_is_walked_and_followed() {
+    let repo = Repo::new(
+        "nested-target",
+        &[
+            ("package.json", PACKAGE),
+            (
+                "src/a.ts",
+                "import { aim } from './target/aim'\nexport const a = aim\n",
+            ),
+            ("src/target/aim.ts", "export const aim = 1\n"),
+            ("src/target/tool.py", "print('x')\n"),
+            ("target/debug/build.py", "print('y')\n"),
+        ],
+    );
+    let ledger = repo.ledger();
+    let exports = ids(&ledger, Family::Export);
+    assert!(
+        exports.contains(&"export:src/target/aim.ts#aim"),
+        "{exports:?}"
+    );
+    // The import leads to a file that is read: no site says otherwise.
+    assert!(
+        !ledger
+            .unresolved
+            .iter()
+            .any(|u| u.reason.contains("./target/aim")),
+        "{:#?}",
+        ledger.unresolved
+    );
+    // A file of another language in a folder that is read is a gap; the root `target` is not
+    // walked at all.
+    let lost = unresolved(&ledger, Family::Export);
+    assert!(
+        lost.iter()
+            .any(|(s, r)| s.starts_with("src/target/tool.py") && r.contains("Python")),
+        "{lost:?}"
+    );
+    assert!(
+        !ledger
+            .unresolved
+            .iter()
+            .any(|u| u.site.starts_with("target/") || u.reason.contains("target/debug")),
+        "{:#?}",
+        ledger.unresolved
+    );
 }
 
 #[test]

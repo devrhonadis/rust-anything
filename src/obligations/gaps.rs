@@ -17,7 +17,18 @@ pub(super) struct Gap {
 }
 
 /// The folders that nothing ever reads, not even to look for gaps.
-const NEVER: [&str; 3] = [".git", "node_modules", "target"];
+const NEVER: [&str; 2] = [".git", "node_modules"];
+
+/// Whether the walk of the repository `root` leaves out the folder `name` under `parent`: one of
+/// `NEVER`, or a `target` (the output of cargo or Maven). A `target` that TypeScript discovery
+/// reads as code is walked: one that is neither at the root nor beside a `package.json`
+/// (`ts::discover::skips`). `lang` is `None` while the language is not chosen yet.
+fn never(root: &Path, lang: Option<Lang>, parent: Option<&Path>, name: &str) -> bool {
+    NEVER.contains(&name)
+        || (name == "target"
+            && (lang.is_some_and(|lang| lang != Lang::Ts)
+                || crate::ts::discover::skips(root, parent, name)))
+}
 
 /// The code extensions that a `package.json` target reads.
 const CODE: [&str; 8] = ["js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx"];
@@ -57,12 +68,12 @@ pub(super) fn find(
         files,
         dir_links,
         file_links,
-    } = repo_files(root);
-    other_languages(lang, &files, &mut gaps);
-    skipped_dirs(lang, workspace, sources, &files, &mut gaps);
+    } = repo_files(root, lang);
+    other_languages(root, lang, &files, &mut gaps);
+    skipped_dirs(root, lang, workspace, sources, &files, &mut gaps);
     symlinked_dirs(sources, &dir_links, &mut gaps);
-    symlinked_files(lang, &file_links, read, &mut gaps);
-    cython_files(lang, &files, &mut gaps);
+    symlinked_files(root, lang, &file_links, read, &mut gaps);
+    cython_files(root, lang, &files, &mut gaps);
     if lang == Lang::Python {
         importable_tests(workspace, &files, read, &mut gaps);
     }
@@ -72,7 +83,12 @@ pub(super) fn find(
 /// The configuration files (`next.config.js`, `vite.config.ts`) that discovery skips by name and
 /// that nothing read, sorted. Node runs them: they may read the environment. A hidden file
 /// (`.eslintrc.js`) is not walked and is not listed.
-pub(super) fn config_files(lang: Lang, files: &[String], read: &HashSet<String>) -> Vec<String> {
+pub(super) fn config_files(
+    root: &Path,
+    lang: Lang,
+    files: &[String],
+    read: &HashSet<String>,
+) -> Vec<String> {
     if lang != Lang::Ts {
         return Vec::new();
     }
@@ -84,7 +100,7 @@ pub(super) fn config_files(lang: Lang, files: &[String], read: &HashSet<String>)
                 && CODE.contains(&extension(f))
                 && !f.ends_with(".d.ts")
                 && !read.contains(*f)
-                && skipped_prefix(lang, f).is_none()
+                && skipped_prefix(root, lang, f).is_none()
         })
         .cloned()
         .collect()
@@ -116,10 +132,16 @@ fn symlinked_dirs(sources: &HashSet<String>, links: &[String], gaps: &mut Vec<Ga
 /// The code files that are symlinks: discovery lists only real files, so a link is read only if
 /// an import names it (the closure does follow it). Whether it points inside the repository or
 /// outside it, a link that nothing read hides every family.
-fn symlinked_files(lang: Lang, links: &[String], read: &HashSet<String>, gaps: &mut Vec<Gap>) {
+fn symlinked_files(
+    root: &Path,
+    lang: Lang,
+    links: &[String],
+    read: &HashSet<String>,
+    gaps: &mut Vec<Gap>,
+) {
     let unread: Vec<String> = links
         .iter()
-        .filter(|l| !read.contains(*l) && skipped_prefix(lang, l).is_none())
+        .filter(|l| !read.contains(*l) && skipped_prefix(root, lang, l).is_none())
         .filter(|l| {
             let ext = extension(l);
             CODE.contains(&ext) || Lang::ALL.iter().any(|x| x.extensions().contains(&ext))
@@ -140,10 +162,10 @@ fn symlinked_files(lang: Lang, links: &[String], read: &HashSet<String>, gaps: &
 }
 
 /// The `.pyx` files (Cython): no reader reads them.
-fn cython_files(lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
+fn cython_files(root: &Path, lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
     let pyx: Vec<String> = files
         .iter()
-        .filter(|f| extension(f) == "pyx" && skipped_prefix(lang, f).is_none())
+        .filter(|f| extension(f) == "pyx" && skipped_prefix(root, lang, f).is_none())
         .cloned()
         .collect();
     if let Some(first) = pyx.first() {
@@ -234,10 +256,16 @@ fn ui_files(workspace: &Workspace, gaps: &mut Vec<Gap>) {
 }
 
 /// The size, in bytes, of the biggest file of the repository: what sizes the computation's stack.
-pub(super) fn largest_file(root: &Path) -> usize {
-    let walker = crate::walk::filtered(root, |entry| {
+pub(super) fn largest_file(root: &Path, lang: Option<Lang>) -> usize {
+    let top = root.to_path_buf();
+    let walker = crate::walk::filtered(root, move |entry| {
         !(entry.file_type().is_some_and(|t| t.is_dir())
-            && NEVER.contains(&entry.file_name().to_string_lossy().as_ref()))
+            && never(
+                &top,
+                lang,
+                entry.path().parent(),
+                &entry.file_name().to_string_lossy(),
+            ))
     })
     .hidden(true)
     .require_git(false)
@@ -263,10 +291,16 @@ pub(super) struct RepoFiles {
 }
 
 /// All the files of the repository, outside folders that nothing reads, and the symlinks.
-pub(super) fn repo_files(root: &Path) -> RepoFiles {
-    let walker = crate::walk::filtered(root, |entry| {
+pub(super) fn repo_files(root: &Path, lang: Lang) -> RepoFiles {
+    let top = root.to_path_buf();
+    let walker = crate::walk::filtered(root, move |entry| {
         !(entry.file_type().is_some_and(|t| t.is_dir())
-            && NEVER.contains(&entry.file_name().to_string_lossy().as_ref()))
+            && never(
+                &top,
+                Some(lang),
+                entry.path().parent(),
+                &entry.file_name().to_string_lossy(),
+            ))
     })
     .hidden(true)
     .require_git(false)
@@ -302,20 +336,21 @@ fn extension(path: &str) -> &str {
         .map_or("", |(_, e)| e)
 }
 
-/// The first folder of the path that `lang`'s discovery skips by name.
-fn skipped_prefix(lang: Lang, path: &str) -> Option<String> {
+/// The first folder of the path that `lang`'s discovery skips by name (`lang::skips_dir`,
+/// discovery's own rule: for TypeScript a build-output name counts only at the root or beside a
+/// `package.json`).
+fn skipped_prefix(root: &Path, lang: Lang, path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
     let dirs = parts.len().saturating_sub(1);
-    let skip = crate::lang::skip_dirs(lang);
-    (0..dirs)
-        .find(|&i| skip.contains(&parts[i]))
-        .map(|i| parts[..=i].join("/"))
+    (1..=dirs)
+        .map(|n| parts[..n].join("/"))
+        .find(|dir| crate::lang::skips_dir(lang, root, dir))
 }
 
-fn other_languages(lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
+fn other_languages(root: &Path, lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
     let mut per: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for path in files {
-        if skipped_prefix(lang, path).is_some() {
+        if skipped_prefix(root, lang, path).is_some() {
             continue;
         }
         let ext = extension(path);
@@ -341,6 +376,7 @@ fn other_languages(lang: Lang, files: &[String], gaps: &mut Vec<Gap>) {
 }
 
 fn skipped_dirs(
+    root: &Path,
     lang: Lang,
     workspace: &Workspace,
     sources: &HashSet<String>,
@@ -350,7 +386,7 @@ fn skipped_dirs(
     let extensions = lang.extensions();
     let mut per: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in files {
-        let Some(dir) = skipped_prefix(lang, path) else {
+        let Some(dir) = skipped_prefix(root, lang, path) else {
             continue;
         };
         if path.ends_with(".d.ts") || !extensions.contains(&extension(path)) {
@@ -551,11 +587,14 @@ mod tests {
 
     #[test]
     fn config_files_are_the_unread_code_files_named_like_one() {
+        // `dist` at the root and `fixtures` anywhere are skipped folders; `src/build` is code.
         let files: Vec<String> = [
+            "dist/y.config.js",
             "next.config.js",
             "src/app.config.ts",
             "src/build/x.config.js",
             "src/config.ts",
+            "src/fixtures/z.config.js",
             "types/a.config.d.ts",
             "vite.config.json",
             "web/vite.config.mts",
@@ -564,19 +603,44 @@ mod tests {
         .map(|f| (*f).to_string())
         .collect();
         let read = set(&["src/app.config.ts"]);
+        let root = Path::new("no-such-repository");
         assert_eq!(
-            config_files(Lang::Ts, &files, &read),
-            ["next.config.js", "web/vite.config.mts"]
+            config_files(root, Lang::Ts, &files, &read),
+            [
+                "next.config.js",
+                "src/build/x.config.js",
+                "web/vite.config.mts"
+            ]
         );
-        assert!(config_files(Lang::Python, &files, &read).is_empty());
+        assert!(config_files(root, Lang::Python, &files, &read).is_empty());
     }
 
+    /// The rule is discovery's own (`ts::discover::skips`): a build-output name is skipped at the
+    /// root or beside a `package.json`, and is a folder of code anywhere else.
     #[test]
     fn the_first_skipped_folder_of_a_path_is_found() {
+        let root =
+            std::env::temp_dir().join(format!("rust-anything-gaps-skipped-{}", std::process::id()));
+        let package = root.join("packages/x");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("package.json"), "{}\n").unwrap();
+        let prefix = |path: &str| skipped_prefix(&root, Lang::Ts, path);
+
+        assert_eq!(prefix("dist/a.js").as_deref(), Some("dist"));
         assert_eq!(
-            skipped_prefix(Lang::Ts, "src/build/a.ts").as_deref(),
-            Some("src/build")
+            prefix("packages/x/dist/a.js").as_deref(),
+            Some("packages/x/dist")
         );
-        assert_eq!(skipped_prefix(Lang::Ts, "src/a.ts"), None);
+        assert_eq!(prefix("src/fixtures/a.ts").as_deref(), Some("src/fixtures"));
+        // No `package.json` beside it: `src/commands/build` is code, as discovery reads it.
+        assert_eq!(prefix("src/build/a.ts"), None);
+        assert_eq!(prefix("packages/y/dist/a.js"), None);
+        assert_eq!(prefix("src/a.ts"), None);
+        // Python's list has no such exception: the name alone decides.
+        assert_eq!(
+            skipped_prefix(&root, Lang::Python, "pkg/build/a.py").as_deref(),
+            Some("pkg/build")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

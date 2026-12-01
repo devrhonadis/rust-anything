@@ -18,7 +18,6 @@ use std::path::{Component, Path};
 use tree_sitter::Node;
 
 use super::ast::{Args, literal_string, literal_strings};
-use crate::lang::Lang;
 use crate::lang::syntax::{self, line, named_children, text};
 use crate::obligations::Family;
 use crate::obligations::gaps::Gap;
@@ -651,7 +650,7 @@ fn python_shebang(root: &Path, path: &str) -> bool {
 /// The extensionless files, outside skipped folders and test folders, whose first line runs
 /// Python: an executable script that discovery, which takes only `.py` files, leaves out.
 fn shebang_scripts(root: &Path, files: &[String]) -> Vec<String> {
-    let skip = crate::lang::skip_dirs(Lang::Python);
+    let skip = crate::lang::python::SKIP_DIRS;
     files
         .iter()
         .filter(|path| {

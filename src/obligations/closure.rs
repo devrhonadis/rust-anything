@@ -16,8 +16,10 @@ use super::ts_file;
 use crate::lang::Lang;
 use crate::ts::tsconfig::PathAliases;
 
-/// The folders that no read opens.
-const NEVER: [&str; 3] = [".git", "node_modules", "target"];
+/// The folders that no read opens. A `target` is not among them: `lang::skips_dir` says where
+/// discovery leaves one out (anywhere for Python; for TypeScript at the root or beside a
+/// `package.json`, and `src/target` is code).
+const NEVER: [&str; 2] = [".git", "node_modules"];
 
 /// The code extensions that a TS closure reads (UI files and types alone are not among them).
 const TS_SOURCES: [&str; 6] = ["ts", "mts", "cts", "js", "mjs", "cjs"];
@@ -110,7 +112,9 @@ impl Resolver<'_> {
                     format!("{base}/{top}")
                 }
             })
-            .any(|dir| !skipped(self.lang, &format!("{dir}/x")) && self.root.join(dir).is_dir())
+            .any(|dir| {
+                !skipped(self.root, self.lang, &format!("{dir}/x")) && self.root.join(dir).is_dir()
+            })
     }
 
     fn follow_python(&self, from: &str, spec: &str, type_only: bool) -> Followed {
@@ -139,7 +143,7 @@ impl Resolver<'_> {
             .map(|d| d.trim_end_matches('/'))
             .find(|d| self.root.join(d).is_dir());
         match folder {
-            Some(dir) if skipped(self.lang, &format!("{dir}/x")) => not_read(spec, dir),
+            Some(dir) if skipped(self.root, self.lang, &format!("{dir}/x")) => not_read(spec, dir),
             Some(_) => Followed::Ignored,
             None => Followed::Unfollowed(format!(
                 "import \"{spec}\" is not followed: no file of the repository backs it \
@@ -276,14 +280,14 @@ fn unfollowed(spec: &str) -> Followed {
 
 /// The folders in which an absolute Python import names a package of the repository: the parent
 /// of each top-level package (a folder with `__init__.py` whose parent has none).
-pub(super) fn package_roots(lang: Lang, files: &[String]) -> BTreeSet<String> {
+pub(super) fn package_roots(root: &Path, lang: Lang, files: &[String]) -> BTreeSet<String> {
     let with_init: HashSet<&str> = files
         .iter()
         .filter_map(|f| f.strip_suffix("/__init__.py"))
         .collect();
     with_init
         .iter()
-        .filter(|dir| !skipped(lang, &format!("{dir}/__init__.py")))
+        .filter(|dir| !skipped(root, lang, &format!("{dir}/__init__.py")))
         .filter_map(|dir| {
             let parent = dir.rsplit_once('/').map_or("", |(p, _)| p);
             (!with_init.contains(parent)).then(|| parent.to_string())
@@ -291,19 +295,19 @@ pub(super) fn package_roots(lang: Lang, files: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether the path goes through a folder that reading does not open.
-fn skipped(lang: Lang, path: &str) -> bool {
+/// Whether the path goes through a folder that reading does not open: one that nothing reads, or
+/// one `lang`'s discovery skips (`lang::skips_dir`, discovery's own rule).
+fn skipped(root: &Path, lang: Lang, path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     let dirs = parts.len().saturating_sub(1);
-    let skip = crate::lang::skip_dirs(lang);
-    parts[..dirs]
-        .iter()
-        .any(|p| skip.contains(p) || NEVER.contains(p))
+    (1..=dirs).any(|n| {
+        NEVER.contains(&parts[n - 1]) || crate::lang::skips_dir(lang, root, &parts[..n].join("/"))
+    })
 }
 
 /// A real file of the right language, outside the skipped folders.
 fn readable(root: &Path, lang: Lang, path: &str) -> bool {
-    if skipped(lang, path) {
+    if skipped(root, lang, path) {
         return false;
     }
     let name = path.rsplit('/').next().unwrap_or("");

@@ -4,8 +4,9 @@
 // here, so the writer never produces a line the reader refuses.
 //
 // It stays out of the way: when `RUST_ANYTHING_FALLBACK_JOURNAL` names no file nothing happens, and
-// when it does, every error is swallowed. The line is written after the original has finished,
-// in one `write_all`, to a file opened for appending. Never the content of a stdin or a body, nor a
+// when it does, every error is swallowed. The line is written once the original's outcome is known
+// (a command's exit code; a request's status, before its body streams through), in one
+// `write_all`, to a file opened for appending. Never the content of a stdin or a body, nor a
 // header: a length and a FNV-1a 64 digest. No `serde_json`: the generated crate does not have it.
 
 use std::ffi::OsString;

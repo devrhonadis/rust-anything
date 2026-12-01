@@ -650,6 +650,20 @@ asserted true while upstream's `lines` now keeps the `\r`, so `replay` reads `..
 test of a definition shared with `replay` asserts what `compare` does on the same bytes, next to
 what the definition says.
 
+**The registry kept a list of skipped folders after discovery turned it into a rule.** Upstream
+stopped skipping `dist`, `build`, `out`, `target` and `coverage` by name alone: TypeScript
+discovery now leaves them out only at the root or beside a `package.json`, so `src/commands/build`
+is code. The registry read the same constant through `lang::skip_dirs`, the merge was clean, and
+the constant no longer held those names: a `packages/x/dist` that discovery skips was no longer
+reported, and four tests failed on a rule nobody had touched. Discovery's walk and the registry now
+ask one function (`ts::discover::skips`, reached through `lang::skips_dir`), which takes the folder
+and where it sits. The first fix stopped at the constant that had failed tests: `target` was also
+in the registry's own `NEVER` lists, so an import into a `src/target` that discovery now reads was
+"not read", and a file of another language there was never seen; a review by reading found it, no
+test did. A list that becomes a rule cannot be mirrored as a list; after a rebase, read upstream's
+changes to what discovery walks (`src/ts/discover.rs`, the `SKIP_DIRS` of `src/lang/*.rs`) beside
+the formats the registry reads, and grep the registry for every name the changed rule mentions.
+
 ## Repository
 
 **A local path reached a committed manifest.** Demo manifests keep a placeholder `root`; check

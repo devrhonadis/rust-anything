@@ -344,7 +344,7 @@ fn build(root: &Path, lang: Option<Lang>, injected: Option<Detector>) -> Result<
     // `analyze` recurses into the files: on the calling thread, a file with a chain of tens of
     // thousands of links overflows the stack. So the analysis runs on a thread whose stack
     // follows the biggest file of the repository; nothing is written before the end.
-    let biggest = gaps::largest_file(&root);
+    let biggest = gaps::largest_file(&root, lang);
     let (report, app) = facts::on_stack_of(biggest, &|| {
         let report = match lang {
             Some(lang) => crate::analyze::analyze_lang(&root, lang),
@@ -387,10 +387,10 @@ fn build(root: &Path, lang: Option<Lang>, injected: Option<Detector>) -> Result<
         .filter_map(|dir| dir.rsplit('/').next())
         .map(str::to_string)
         .collect();
-    let repo = gaps::repo_files(&root).files;
+    let repo = gaps::repo_files(&root, lang).files;
     let bases: Vec<String> = std::iter::once(String::new())
         .chain(workspace.packages.iter().map(|p| p.src_root.clone()))
-        .chain(closure::package_roots(lang, &repo))
+        .chain(closure::package_roots(&root, lang, &repo))
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect();
@@ -452,7 +452,7 @@ fn build(root: &Path, lang: Option<Lang>, injected: Option<Detector>) -> Result<
                 break;
             }
             configs_queued = true;
-            for config in gaps::config_files(lang, &repo, &read) {
+            for config in gaps::config_files(&root, lang, &repo, &read) {
                 read.insert(config.clone());
                 queue.push_back((config, Depth::Surface));
             }
