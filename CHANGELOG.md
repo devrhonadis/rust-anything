@@ -277,6 +277,25 @@
     probe timed out.
   - Tests build ports under `target/tmp/rust-anything-ports` (`.cargo/config.toml`) instead of
     the shared cache in your home folder.
+- `rust-anything obligations <repo>` lists what the original offers (exports, commands, flags,
+  routes, environment variables, error paths) and the places it could not enumerate, and writes
+  `rust/OBLIGATIONS.json` with `--write`. `--evidence` links each item to the recorded cases that
+  exercise it, and `--check` says what still blocks `app lift`, which now refuses while an item has
+  no case, a family is not attested, an expected file holds a `...` line or the front door took a
+  fallback no case explains. `obligations waive` and `obligations attest` record a person's decision
+  with an ADR, and `obligations fallbacks` reads the journal a front door writes when
+  `RUST_ANYTHING_FALLBACK_JOURNAL` is set. `gate`'s `coverage` check names the exports no case
+  exercises.
+- The MCP server has three tools for the obligation registry. `obligations` (what the original
+  offers, and with `evidence` the cases linked to it) and `obligations_check` (what blocks
+  `app_lift`, with `clear`, one sentence per group and `closed_by_binding`) only read.
+  `obligations_fallbacks` writes only when asked: `write` stores `rust/obligations-fallbacks.jsonl`
+  and `inputs` creates the file it names, outside the repository included, as the CLI does. None
+  waives, attests or binds: those are the user's decisions. `app_lift` refused for the obligations
+  is an error with the code `obligations_open` and the command
+  `rust-anything obligations <repo> --check`; the `port_whole_app` prompt and the skill say the port
+  is not done until that list is empty, and the skill forbids running `waive` or `attest`, or
+  writing a binding, unasked.
 - Python (PyO3) end-to-end tests for `fuzz` (with `kwargs`, `--keep` and `gate`) and
   `record --pin-clock` (`time.time`, `datetime.now`, `date.today`, `random.random`,
   `random.randint`), a `fuzz` and `held-out` dedup fix so fresh `kwargs` cases sharing positional

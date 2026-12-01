@@ -1355,6 +1355,20 @@ fn check_language(lang: &Lang) {
     sh(&repo.join("rust/app"), "cargo", &["fmt"]);
     sh(&unit, "cargo", &["fmt"]);
 
+    // The routes replay, but what the original offers is still undecided: refused for that alone.
+    let undecided = lift::lift(&LiftOptions { repo: &repo }).unwrap();
+    assert!(!undecided.lifted);
+    assert!(
+        !undecided.blockers.is_empty()
+            && undecided
+                .blockers
+                .iter()
+                .all(|b| b.contains("rust-anything obligations")),
+        "{:?}",
+        undecided.blockers
+    );
+    common::decide_obligations(&repo);
+
     let lifted = lift::lift(&LiftOptions { repo: &repo }).unwrap();
     assert!(lifted.lifted, "{:?}", lifted.blockers);
     assert!(

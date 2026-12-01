@@ -44,7 +44,7 @@ pub struct Workspace {
 }
 
 /// Folders that never hold product code.
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "node_modules",
     "fixtures",
     "__fixtures__",

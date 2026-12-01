@@ -140,6 +140,9 @@ fn fix_for(check: &Check, crate_dir: &Path) -> Option<String> {
         "api" => {
             format!("export the missing functions from src/port.rs, then `rust-anything build {c}`")
         }
+        "coverage" => format!(
+            "rust-anything record {c} with an input for each export listed, or, from the repository, `rust-anything obligations waive <id> --reason \"<why>\"` for one that needs no case"
+        ),
         "error cases" | "panics" => {
             format!("rust-anything diff {c} to see the cases where the port's errors differ")
         }
@@ -1956,16 +1959,7 @@ fn run(crate_dir: &Path, node_args: &[String], opts: &GateOptions) -> Result<Gat
 
     checks.extend(recording_check(crate_dir, &manifest, opts, &mut notes));
 
-    if let Some(line) = crate::recording::saved_coverage(crate_dir)
-        .and_then(|c| crate::recording::coverage_line(&c))
-    {
-        checks.push(Check {
-            fix: None,
-            name: "coverage",
-            passed: true,
-            detail: line,
-        });
-    }
+    checks.push(coverage_check(crate_dir, &manifest));
 
     let mut accepted_known = None;
     if !crate_dir.join(CASES).exists() {
@@ -2812,6 +2806,84 @@ pub fn panics_check(crate_dir: &Path, manifest: &Manifest) -> Check {
     }
 }
 
+/// How many exports without a case the detail of `coverage` names before it counts the rest.
+const COVERAGE_LISTED: usize = 20;
+
+/// Every export the bridge lists (functions, classes, methods; not `js_only`) needs a recorded
+/// case in `cases.jsonl`, unless the repository's decisions waive its obligation. "Has a case" is
+/// decided by the code the evidence rules `unit-fn`, `unit-class` and `unit-method` use, so the
+/// gate and `obligations --evidence` cannot disagree. The line about which source lines the
+/// recording covered stays in the detail.
+fn coverage_check(crate_dir: &Path, manifest: &Manifest) -> Check {
+    use crate::obligations::evidence::{exports_without_case, parse_cases};
+    let line = crate::recording::saved_coverage(crate_dir)
+        .and_then(|c| crate::recording::coverage_line(&c));
+    let with_line = |text: String| match &line {
+        Some(l) => format!("{l}; {text}"),
+        None => text,
+    };
+    let waived = match crate::obligations::standing::waived_ids(&manifest.root) {
+        Ok(ids) => ids,
+        Err(e) => {
+            return Check {
+                fix: None,
+                name: "coverage",
+                passed: false,
+                detail: with_line(format!("the waived obligations could not be read: {e:#}")),
+            };
+        }
+    };
+    // The cases are read under the same guard as every other file of the repository, relative to
+    // the crate folder: a link that leaves it or a file that is not ordinary fails the check with
+    // the reason, instead of reading as "no cases" (which would then look like missing exports).
+    use crate::obligations::evidence::{Opened, open};
+    let guard_root = crate_dir
+        .canonicalize()
+        .unwrap_or_else(|_| crate_dir.to_path_buf());
+    let text = match open(&guard_root, CASES) {
+        Opened::Absent => String::new(),
+        Opened::Text(text) => text,
+        Opened::Refused(why) => {
+            return Check {
+                fix: None,
+                name: "coverage",
+                passed: false,
+                detail: with_line(format!("{CASES} is not opened: {why}")),
+            };
+        }
+    };
+    let missing: Vec<_> = exports_without_case(manifest, &parse_cases(&text))
+        .into_iter()
+        .filter(|u| !waived.contains(&u.id))
+        .collect();
+    if missing.is_empty() {
+        return Check {
+            fix: None,
+            name: "coverage",
+            passed: true,
+            detail: line.unwrap_or_else(|| "every export has a recorded case".into()),
+        };
+    }
+    let mut named: Vec<String> = missing
+        .iter()
+        .take(COVERAGE_LISTED)
+        .map(|u| u.id.clone())
+        .collect();
+    if missing.len() > COVERAGE_LISTED {
+        named.push(format!("and {} more", missing.len() - COVERAGE_LISTED));
+    }
+    Check {
+        fix: None,
+        name: "coverage",
+        passed: false,
+        detail: with_line(format!(
+            "{} of the unit's exports have no recorded case: {}",
+            missing.len(),
+            named.join(", ")
+        )),
+    }
+}
+
 fn lockfile_check(crate_dir: &Path) -> Option<Check> {
     if !crate_dir.join("Cargo.lock").exists() {
         return Some(Check {
@@ -3225,7 +3297,14 @@ mod tests {
             Some("rust-anything record port")
         );
         assert!(fix_for(&check("fmt", ""), dir).is_some_and(|f| f.starts_with("cargo fmt")));
-        assert_eq!(fix_for(&check("coverage", ""), dir), None);
+        assert!(
+            fix_for(
+                &check("coverage", "1 of the unit's exports have no recorded case"),
+                dir
+            )
+            .is_some_and(|f| f.starts_with("rust-anything record port")
+                && f.contains("rust-anything obligations waive <id>"))
+        );
 
         let batch_mismatch_fix = fix_for(
             &check(
@@ -4331,6 +4410,274 @@ mod guard_tests {
             "{notes:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A repository `R` and its crate `R/rust/unit` bridged for `src/a.ts` (exports `f` and `g`),
+    /// with these lines in `cases.jsonl`.
+    fn unit_repo(tag: &str, cases: &[&str]) -> (std::path::PathBuf, std::path::PathBuf) {
+        let repo = crate::app::temp_dir(tag).unwrap();
+        let dir = repo.join("rust/unit");
+        std::fs::create_dir_all(&dir).unwrap();
+        let export = |name: &str| {
+            serde_json::json!({
+                "name": name, "file": "src/a.ts", "line": 1, "params": [], "returns": "number",
+                "is_async": false,
+            })
+        };
+        let manifest = serde_json::json!({
+            "schema": "rust-anything/bridge@1",
+            "root": "../..",
+            "unit": "src/a.ts",
+            "language": "ts",
+            "kind": "napi",
+            "crate_name": "unit",
+            "exports": [export("f"), export("g")],
+            "classes": [],
+            "js_only": [],
+        });
+        std::fs::write(
+            dir.join("rust-anything.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("cases.jsonl"), format!("{}\n", cases.join("\n"))).unwrap();
+        (repo, dir)
+    }
+
+    fn coverage(dir: &std::path::Path) -> Check {
+        let manifest = crate::bridge::Manifest::load(dir).unwrap();
+        super::coverage_check(dir, &manifest)
+    }
+
+    #[test]
+    fn coverage_fails_for_an_export_without_a_case_and_names_it() {
+        let (repo, dir) = unit_repo("gate-cov-fail", &[r#"{"fn":"f","args":[],"ok":1}"#]);
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!check.passed, "{}", check.detail);
+        assert!(
+            check
+                .detail
+                .contains("1 of the unit's exports have no recorded case")
+        );
+        assert!(
+            check.detail.contains("export:src/a.ts#g"),
+            "{}",
+            check.detail
+        );
+        assert!(
+            !check.detail.contains("export:src/a.ts#f"),
+            "{}",
+            check.detail
+        );
+    }
+
+    #[test]
+    fn coverage_passes_when_every_export_has_a_case() {
+        let (repo, dir) = unit_repo(
+            "gate-cov-pass",
+            &[
+                r#"{"fn":"f","args":[],"ok":1}"#,
+                r#"{"fn":"g","args":[],"ok":2}"#,
+            ],
+        );
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(check.passed, "{}", check.detail);
+    }
+
+    #[test]
+    fn coverage_passes_for_an_export_the_decisions_waive() {
+        let (repo, dir) = unit_repo("gate-cov-waived", &[r#"{"fn":"f","args":[],"ok":1}"#]);
+        std::fs::write(
+            repo.join("rust/DECISIONS.md"),
+            "# Decisions\n\n## ADR-001: Waive g\nStatus: accepted\nDecision: `export:src/a.ts#g`\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("rust/obligations-decisions.toml"),
+            "[[waive]]\nadr = \"ADR-001\"\ndate = \"2026-01-02\"\nreason = \"never called\"\nitems = [\"export:src/a.ts#g\"]\n",
+        )
+        .unwrap();
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(check.passed, "{}", check.detail);
+    }
+
+    #[test]
+    fn coverage_fails_when_the_decisions_cannot_be_read() {
+        let (repo, dir) = unit_repo(
+            "gate-cov-invalid",
+            &[
+                r#"{"fn":"f","args":[],"ok":1}"#,
+                r#"{"fn":"g","args":[],"ok":2}"#,
+            ],
+        );
+        std::fs::write(repo.join("rust/obligations-decisions.toml"), "not [toml\n").unwrap();
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!check.passed);
+        assert!(
+            check
+                .detail
+                .contains("the waived obligations could not be read"),
+            "{}",
+            check.detail
+        );
+    }
+
+    #[test]
+    fn coverage_without_any_case_file_fails_every_export() {
+        let (repo, dir) = unit_repo("gate-cov-nofile", &[]);
+        std::fs::remove_file(dir.join("cases.jsonl")).unwrap();
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!check.passed);
+        assert!(
+            check
+                .detail
+                .contains("2 of the unit's exports have no recorded case"),
+            "{}",
+            check.detail
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn coverage_fails_with_the_reason_when_the_cases_are_a_link_out() {
+        let outside = crate::app::temp_dir("gate-cov-outside").unwrap();
+        std::fs::write(
+            outside.join("cases.jsonl"),
+            "{\"fn\":\"f\",\"args\":[],\"ok\":1}\n{\"fn\":\"g\",\"args\":[],\"ok\":2}\n",
+        )
+        .unwrap();
+        let (repo, dir) = unit_repo("gate-cov-link", &[]);
+        std::fs::remove_file(dir.join("cases.jsonl")).unwrap();
+        std::os::unix::fs::symlink(outside.join("cases.jsonl"), dir.join("cases.jsonl")).unwrap();
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
+        // Cases read through the link would have covered everything: the check fails on the guard.
+        assert!(!check.passed, "{}", check.detail);
+        assert!(
+            check.detail.contains("cases.jsonl is not opened"),
+            "{}",
+            check.detail
+        );
+        assert!(
+            !check.detail.contains("no recorded case"),
+            "a refusal is not a missing case: {}",
+            check.detail
+        );
+    }
+
+    #[test]
+    fn coverage_fails_with_the_reason_when_the_cases_are_not_an_ordinary_file() {
+        let (repo, dir) = unit_repo("gate-cov-dir", &[]);
+        std::fs::remove_file(dir.join("cases.jsonl")).unwrap();
+        std::fs::create_dir(dir.join("cases.jsonl")).unwrap();
+        let check = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert!(!check.passed, "{}", check.detail);
+        assert!(
+            check.detail.contains("cases.jsonl is not opened"),
+            "{}",
+            check.detail
+        );
+    }
+
+    /// A real unit, bridged from a fixture in its own temporary repository: are the ids that
+    /// `coverage` asks for the registry's, the ones `waive` accepts? Returns those `coverage` asks
+    /// for and the registry does not know (nothing is hidden: `waive` refuses them, and `coverage`
+    /// still asks for them after every other one is waived). No language tool is run: the bridge
+    /// only reads the sources.
+    fn concordance(fixture: &str, unit: &str) -> Vec<String> {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(fixture);
+        let repo = crate::app::temp_dir(&format!("gate-concord-{fixture}")).unwrap();
+        crate::http::copy_tree(&source, &repo).unwrap();
+        let dir = repo.join("rust/unit");
+        crate::bridge::bridge(&crate::bridge::Options {
+            root: &repo,
+            unit,
+            kind: None,
+            out: Some(dir.clone()),
+            name: None,
+            force: false,
+            keep: Vec::new(),
+            lang: None,
+            batch: Vec::new(),
+            as_json: Vec::new(),
+            allocator: Default::default(),
+        })
+        .unwrap();
+        let manifest = crate::bridge::Manifest::load(&dir).unwrap();
+
+        let wanted: Vec<String> = crate::obligations::evidence::exports_without_case(
+            &manifest,
+            &crate::obligations::evidence::parse_cases(""),
+        )
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
+        assert!(!wanted.is_empty(), "{fixture}: the unit has exports");
+        let before = coverage(&dir);
+        assert!(!before.passed, "{fixture}: {}", before.detail);
+
+        // The ids the repository's registry knows, and those it does not.
+        let root = repo.canonicalize().unwrap();
+        let ledger = crate::obligations::ledger(&root, None).unwrap();
+        let (known, unknown): (Vec<String>, Vec<String>) = wanted
+            .iter()
+            .cloned()
+            .partition(|id| ledger.obligations.iter().any(|o| &o.id == id));
+
+        // `waive` accepts every known id; an unknown one is refused, and nothing hides it.
+        if !known.is_empty() {
+            crate::obligations::standing::waive(&repo, &known, "concordance test").unwrap();
+        }
+        for id in &unknown {
+            let refused = crate::obligations::standing::waive(
+                &repo,
+                std::slice::from_ref(id),
+                "concordance test",
+            );
+            assert!(
+                refused.is_err(),
+                "{fixture}: `{id}` is waived though unknown"
+            );
+        }
+        let after = coverage(&dir);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert_eq!(
+            after.passed,
+            unknown.is_empty(),
+            "{fixture}: {}",
+            after.detail
+        );
+        for id in &unknown {
+            assert!(after.detail.contains(id.as_str()), "{}", after.detail);
+        }
+        unknown
+    }
+
+    #[test]
+    fn coverage_ids_match_the_registry_and_waive_for_a_python_unit() {
+        // A known divergence that hides nothing: class `Stack` is defined in `stack.py`;
+        // `coverage` asks for it as `export:src/textkit/stack.py#Stack` (the bridge's id), while
+        // the registry lists it only re-exported, as `export:src/textkit/__init__.py#Stack` (and
+        // its methods as `stack.py#Stack.<method>`). `waive` refuses the bridge's id, so
+        // `coverage` still asks for it: only a recorded case lifts it. Every other id agrees and
+        // is waived. When the two forms meet, this test must say so.
+        let unknown = concordance("python", "src/textkit/");
+        assert_eq!(unknown, ["export:src/textkit/stack.py#Stack"]);
+    }
+
+    #[test]
+    fn coverage_ids_match_the_registry_and_waive_for_a_c_unit() {
+        let unknown = concordance("c", "src/text.c");
+        assert_eq!(unknown, Vec::<String>::new());
     }
 
     #[test]

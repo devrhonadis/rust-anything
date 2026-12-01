@@ -251,7 +251,7 @@ impl Lang {
         Some(Self::ALL[best])
     }
 
-    const ALL: [Self; 11] = [
+    pub const ALL: [Self; 11] = [
         Self::Ts,
         Self::Python,
         Self::C,
@@ -327,6 +327,23 @@ pub fn discover(lang: Lang, root: &Path) -> anyhow::Result<crate::ts::discover::
         Lang::Powershell => powershell::discover(root),
         Lang::Swift => swift::discover(root),
         _ => anyhow::bail!("{} is not supported yet", lang.name()),
+    }
+}
+
+/// Les dossiers que la découverte de `lang` écarte d'après leur nom.
+pub fn skip_dirs(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::Ts => crate::ts::discover::SKIP_DIRS,
+        Lang::Python => python::SKIP_DIRS,
+        Lang::C => c::SKIP_DIRS,
+        Lang::Go => go::SKIP_DIRS,
+        Lang::Ruby => ruby::SKIP_DIRS,
+        Lang::Java => java::SKIP_DIRS,
+        Lang::Kotlin => kotlin::SKIP_DIRS,
+        Lang::Php => php::SKIP_DIRS,
+        Lang::Csharp => csharp::SKIP_DIRS,
+        Lang::Powershell => powershell::SKIP_DIRS,
+        Lang::Swift => swift::SKIP_DIRS,
     }
 }
 

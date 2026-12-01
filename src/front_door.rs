@@ -340,6 +340,9 @@ fn main() -> ExitCode {
 }
 ";
 
+/// The writer of the fallback journal, shared with the HTTP front door and with the tests.
+pub(crate) const JOURNAL_RS: &str = include_str!("front_door_journal.rs.in");
+
 fn original_rs(run: &[String]) -> String {
     let words: Vec<String> = run.iter().map(|w| format!("{w:?}")).collect();
     format!(
@@ -429,11 +432,19 @@ fn run_with(args: &[OsString], input: Option<&[u8]>) -> ExitCode {{
             .collect();
         let _ = writeln!(file, \"{{}}\", line.join(\" \"));
     }}
+    let code = run_original(args, input);
+    journal::record_cli(args, input, code);
+    ExitCode::from(code)
+}}
+
+fn run_original(args: &[OsString], input: Option<&[u8]>) -> u8 {{
     let Some((program, rest)) = RUN.split_first() else {{
-        return ExitCode::from(127);
+        return 127;
     }};
     let mut command = Command::new(resolve(program));
     command.args(rest.iter().map(|w| resolve(w))).args(args);
+    // The original never sees the variable the front door consumed: it could journal into the same file.
+    command.env_remove(journal::ENV);
     #[cfg(windows)]
     if Path::new(program)
         .file_stem()
@@ -458,10 +469,10 @@ fn run_with(args: &[OsString], input: Option<&[u8]>) -> ExitCode {{
             }}),
     }};
     match status {{
-        Ok(status) => ExitCode::from(exit_code(status)),
+        Ok(status) => exit_code(status),
         Err(e) => {{
             eprintln!(\"front door: cannot run the original `{{}}`: {{e}}\", RUN.join(\" \"));
-            ExitCode::from(127)
+            127
         }}
     }}
 }}
@@ -479,9 +490,14 @@ fn exit_code(status: ExitStatus) -> u8 {{
     }}
     1
 }}
+
+#[allow(dead_code)]
+mod journal {{
+{}}}
 ",
         words.join(", "),
-        app::FALLBACK_ENV
+        app::FALLBACK_ENV,
+        JOURNAL_RS
     )
 }
 

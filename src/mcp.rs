@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::{analyze, app, bridge, front_door, gate, harness, lift, shadow};
+use crate::{analyze, app, bridge, front_door, gate, harness, lift, obligations, shadow};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -480,6 +480,16 @@ const FAILURES: &[FailureKind] = &[
         matches: |t| t.starts_with('`') && t.contains("` must be ") && !t.contains('\n'),
         next: None,
     },
+    // Avant les autres règles de fond: un refus de `app_lift` liste aussi d'autres blocages (replay,
+    // gate) dont un texte pourrait ressembler à une autre entrée; celui-ci est reconnu par les
+    // phrases mêmes que `lift` écrit pour le registre, pas par une copie. Il vient après
+    // `invalid_arguments`, qui ne lit qu'une ligne et cite la valeur refusée telle quelle.
+    FailureKind {
+        code: "obligations_open",
+        retryable: false,
+        matches: |t| t.lines().any(lift::is_obligation_blocker),
+        next: Some("rust-anything obligations {path} --check"),
+    },
     FailureKind {
         code: "timed_out",
         retryable: true,
@@ -654,6 +664,23 @@ const TOOL_META: &[ToolMeta] = &[
         [false, false, false, true],
     ),
     meta("app_wire", "Wire unit into app", [false, false, true, true]),
+    meta(
+        "obligations",
+        "List what the original offers",
+        [true, false, true, false],
+    ),
+    meta(
+        "obligations_check",
+        "Check what blocks the lift",
+        [true, false, true, false],
+    ),
+    // Écrit seulement avec `write` ou `inputs` (un fichier créé, jamais écrasé): pas en lecture
+    // seule, ni idempotent (le second appel avec `inputs` refuse le fichier déjà là).
+    meta(
+        "obligations_fallbacks",
+        "Sort the front door's fallbacks",
+        [false, false, false, false],
+    ),
     meta(
         "app_lift",
         "Lift to pure Rust app",
@@ -972,8 +999,34 @@ fn tool_schemas() -> Value {
             }, "required": ["repo", "unit"] },
         },
         {
+            "name": "obligations",
+            "description": "List what the original offers, read from its source: exports, commands, flags, routes, environment variables and the places where it fails on purpose (schema rust-anything/obligations@1); with `evidence`, the recorded cases linked to each obligation and the ones no case exercises, each with a candidate input (rust-anything/evidence@1). Read-only: nothing is written and nothing runs. Do not conclude that the original is listed in full: only exports can be `complete`; commands, flags, routes and environment variables are what the detectors recognised, and only a person can attest them. Do not conclude that a listed obligation is ported, or that one with a case is right: the list says what to exercise, not that it was. Waiving, attesting and binding cases to an obligation by hand (rust/obligations-bindings.toml) are decisions for the user, never yours.",
+            "inputSchema": { "type": "object", "properties": {
+                "repo": { "type": "string", "description": "Repository root." },
+                "lang": { "type": "string", "enum": ["ts", "python", "c", "go", "ruby", "java", "kotlin", "php", "csharp", "powershell"], "description": "Source language; detected from the repository when omitted." },
+                "evidence": { "type": "boolean", "description": "Return the evidence (rust-anything/evidence@1) instead of the ledger." },
+            }, "required": ["repo"] },
+        },
+        {
+            "name": "obligations_check",
+            "description": "Say what blocks app_lift in a repository: obligations no recorded case exercises, families that are not complete and that nobody attested, expected-output files with a `...` line, and fallbacks no case or registry entry explains. Returns the standing (rust-anything/standing@1) plus `clear`, `lift_blockers` (one sentence per group, with the command that unblocks it) and `closed_by_binding`: the obligations a person closed by hand in rust/obligations-bindings.toml, with no ADR and whatever case they named (report them next to `waived` and `attested`). An open registry is the normal answer, not an error; a decisions or bindings file that cannot be read is an error. Read-only. `clear: true` means no listed blocker is left, not that the original was listed in full (an attestation is a person's word) nor that the port is right. Waiving an obligation, attesting a family and binding cases to an obligation by hand are decisions for a person, so there is no tool for them: ask the user, and never run `rust-anything obligations waive` or `attest`, or write a binding, on your own to make this clear.",
+            "inputSchema": { "type": "object", "properties": {
+                "repo": { "type": "string", "description": "Repository root." },
+            }, "required": ["repo"] },
+        },
+        {
+            "name": "obligations_fallbacks",
+            "description": "Read the fallback journals a generated front door wrote (set RUST_ANYTHING_FALLBACK_JOURNAL to a file when running it) and sort each distinct command line or request: refused by the original, already recorded, explained by the registry, or outside the registry (rust-anything/fallbacks@1). With `write`, the entries outside the registry are stored in rust/obligations-fallbacks.jsonl, where app_lift stops on them until a case is recorded; that file holds command lines as typed, so the user should review it before committing. With `inputs`, a new file of app_record `inputs` lines is created (never overwritten), wherever the caller names it, outside the repository included, as the CLI does. Without `write` and `inputs` the tool only reads. A journal with a bad line is refused whole. Do not conclude from an empty report that nothing is missing: a journal holds only what the runs it came from did, and a stdin or a body is never in it.",
+            "inputSchema": { "type": "object", "properties": {
+                "repo": { "type": "string", "description": "Repository root." },
+                "journals": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Journal files (JSON lines), as the CLI takes them: absolute, or relative to the server's working directory." },
+                "write": { "type": "boolean", "description": "Store the entries outside the registry in rust/obligations-fallbacks.jsonl." },
+                "inputs": { "type": "string", "description": "File to create with the `app_record` inputs lines for the entries outside the registry and the ones a case would cover; the folder must exist and the file must not." },
+            }, "required": ["repo", "journals"] },
+        },
+        {
             "name": "app_lift",
-            "description": "Make rust/app a pure Rust app. Refuses (and lists every blocker) unless replay passes with fallback rate 0 and every unit passes gate. Then, on a copy first: removes the fallback and kill switches, turns each unit into a plain library (no cdylib, bindings or generated wrappers), adds a trycmd test running rust/app-cases on cargo test, checks fmt/clippy/tests, DECISIONS.md targets and assets, and replays the pure binary. Never touches the original.",
+            "description": "Make rust/app a pure Rust app. Refuses (and lists the blockers it found) unless replay passes with fallback rate 0, every unit passes gate and the obligations are settled: a refusal that includes the obligations is an error with code `obligations_open`, and `obligations_check` says what to do about each one. A failure before the checks (no front door, crate not found, a gate error) is a plain `failed` error that says nothing of the obligations: call `obligations_check` to see them. Then, on a copy first: removes the fallback and kill switches, turns each unit into a plain library (no cdylib, bindings or generated wrappers), adds a trycmd test running rust/app-cases on cargo test, checks fmt/clippy/tests, DECISIONS.md targets and assets, and replays the pure binary. Never touches the original.",
             "inputSchema": { "type": "object", "properties": {
                 "repo": { "type": "string", "description": "Repository root." },
             }, "required": ["repo"] },
@@ -1165,6 +1218,57 @@ fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>> {
             .map(Some)
             .with_context(|| format!("`{key}` must be a boolean, not {v}")),
     }
+}
+
+/// Le résultat d'`app_lift`. Un refus (`lifted: false`) reste un résultat, sauf quand une phrase du
+/// registre d'obligations en fait partie: c'est alors une erreur, pour que l'agent reçoive le code
+/// `obligations_open` et la commande qui dit quoi faire, au lieu d'un `lifted: false` qu'il peut
+/// lire comme une étape de plus. Les blocages restent tous dans le texte de l'erreur.
+fn lift_result(outcome: lift::LiftOutcome) -> Result<Value> {
+    if !outcome.lifted
+        && outcome
+            .blockers
+            .iter()
+            .any(|b| lift::is_obligation_blocker(b))
+    {
+        anyhow::bail!(
+            "app lift is refused, the obligations are not settled; every blocker:\n{}",
+            outcome.blockers.join("\n")
+        );
+    }
+    Ok(serde_json::to_value(outcome)?)
+}
+
+/// Seul endroit qui décide de `clear`: vrai seulement quand l'état ne bloque rien ET que
+/// `lift_blockers` n'écrit aucune ligne. L'un ou l'autre suffit à refuser.
+fn is_clear(standing: &obligations::standing::Standing, lines: &[String]) -> bool {
+    !standing.blocks() && lines.is_empty()
+}
+
+/// `obligations_check`: l'état (`rust-anything/standing@1`) avec `clear` et `lift_blockers`. Un
+/// état qu'on ne peut pas calculer est une erreur, jamais un `clear`; un registre ouvert n'en est
+/// pas une.
+fn check_standing(repo: &Path, shown: &str) -> Result<Value> {
+    let standing = obligations::standing::standing(repo)?;
+    let lines = obligations::standing::lift_blockers(&standing, shown);
+    let clear = is_clear(&standing, &lines);
+    // Ce qu'une personne a fermé à la main dans `obligations-bindings.toml`: ni ADR ni entrée de
+    // décision, donc absent de `waived` et de `attested`. Les preuves le savent déjà (`declared`).
+    let ledger = obligations::ledger(repo, None)?;
+    let closed_by_binding: Vec<String> = obligations::evidence::evidence(repo, &ledger)?
+        .entries
+        .into_iter()
+        .filter(|e| e.state == obligations::evidence::Link::Declared)
+        .map(|e| e.id)
+        .collect();
+    let mut out = serde_json::to_value(&standing)?;
+    let object = out
+        .as_object_mut()
+        .context("the standing is not a JSON object")?;
+    object.insert("clear".into(), json!(clear));
+    object.insert("lift_blockers".into(), json!(lines));
+    object.insert("closed_by_binding".into(), json!(closed_by_binding));
+    Ok(out)
 }
 
 fn call(name: &str, args: &Value) -> Result<Value> {
@@ -1701,7 +1805,44 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 check: opt_bool(args, "check")?.unwrap_or(true),
             })?)?
         }
-        "app_lift" => serde_json::to_value(lift::lift(&lift::LiftOptions {
+        "obligations" => {
+            let repo = path("repo")?;
+            let lang = lang_arg(args)?;
+            let with_evidence = opt_bool(args, "evidence")?.unwrap_or(false);
+            let ledger = obligations::ledger(&repo, lang)?;
+            if with_evidence {
+                serde_json::to_value(obligations::evidence::evidence(&repo, &ledger)?)?
+            } else {
+                serde_json::to_value(ledger)?
+            }
+        }
+        "obligations_check" => {
+            let repo = path("repo")?;
+            check_standing(&repo, &repo.display().to_string())?
+        }
+        "obligations_fallbacks" => {
+            let repo = path("repo")?;
+            // `strings` refuse ce qui n'est pas un tableau de chaînes: un élément qui n'est pas un
+            // nom de fichier ne disparaît pas en silence.
+            let journals: Vec<PathBuf> = strings("journals")?
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            if journals.is_empty() {
+                anyhow::bail!("missing `journals` (at least one file)");
+            }
+            let inputs = opt_path("inputs")?;
+            let write = opt_bool(args, "write")?.unwrap_or(false);
+            serde_json::to_value(obligations::standing::run_fallbacks(
+                &obligations::standing::FallbacksOptions {
+                    repo: &repo,
+                    journals: &journals,
+                    write,
+                    inputs: inputs.as_deref(),
+                },
+            )?)?
+        }
+        "app_lift" => lift_result(lift::lift(&lift::LiftOptions {
             repo: &path("repo")?,
         })?)?,
         "app_drift" => {
@@ -2315,6 +2456,9 @@ mod tests {
                 "app_replay",
                 "app_front_door",
                 "app_wire",
+                "obligations",
+                "obligations_check",
+                "obligations_fallbacks",
                 "app_lift",
                 "app_drift",
                 "new",
@@ -2375,6 +2519,255 @@ mod tests {
             assert_eq!(by_name(n)["destructiveHint"], true, "{n}");
         }
         assert_eq!(by_name("bridge")["destructiveHint"], false);
+        // Le registre se lit sans rien écrire ni rien lancer; seul le tri des fallbacks peut écrire
+        // (`write`, `inputs`), un fichier créé et jamais une décision.
+        for n in ["obligations", "obligations_check"] {
+            assert_eq!(by_name(n)["readOnlyHint"], true, "{n}");
+            assert_eq!(by_name(n)["destructiveHint"], false, "{n}");
+            assert_eq!(by_name(n)["openWorldHint"], false, "{n}");
+        }
+        assert_eq!(by_name("obligations_fallbacks")["readOnlyHint"], false);
+        assert_eq!(by_name("obligations_fallbacks")["destructiveHint"], false);
+    }
+
+    fn tool_call(name: &str, arguments: Value) -> Value {
+        handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments } }))
+        .unwrap()["result"]
+            .clone()
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    /// Un dépôt Python minimal dans un dossier à part, pour y poser des fichiers de décisions.
+    fn scratch_repo(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ra-mcp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("rust")).unwrap();
+        std::fs::write(dir.join("tool.py"), "def f():\n    return 1\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn no_tool_waives_or_attests_and_the_names_are_unknown() {
+        let list = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(
+                !name.contains("waive") && !name.contains("attest"),
+                "a decision about the obligations is a person's: {name}"
+            );
+        }
+        for name in ["obligations_waive", "obligations_attest", "waive", "attest"] {
+            let result = tool_call(name, json!({ "repo": "." }));
+            assert_eq!(result["isError"], true, "{name}");
+            assert_eq!(
+                result["structuredContent"]["code"], "unknown_tool",
+                "{name}"
+            );
+            assert!(
+                result["structuredContent"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("unknown tool `"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn clear_needs_nothing_blocking_and_no_blocker_line() {
+        use crate::obligations::standing::{Blocking, STANDING_SCHEMA, Standing};
+        let standing = |blocking: Blocking| Standing {
+            schema: STANDING_SCHEMA.to_string(),
+            language: crate::lang::Lang::Python,
+            blocking,
+            waived: Vec::new(),
+            attested: Vec::new(),
+            notes: Vec::new(),
+        };
+        assert!(is_clear(&standing(Blocking::default()), &[]));
+        // Un blocage de l'état suffit, sans ligne; une ligne suffit, sans blocage.
+        let mut blocked = Blocking::default();
+        blocked
+            .uncovered
+            .push(crate::obligations::standing::Uncovered {
+                id: "export:tool.py#f".into(),
+                family: crate::obligations::Family::Export,
+                note: None,
+                candidate: None,
+            });
+        assert!(!is_clear(&standing(blocked), &[]));
+        assert!(!is_clear(
+            &standing(Blocking::default()),
+            &["something blocks".to_string()]
+        ));
+    }
+
+    #[test]
+    fn obligations_check_reports_an_open_registry_without_an_error_and_never_clear() {
+        let repo = fixture("obligations-py-cli");
+        let result = tool_call("obligations_check", json!({ "repo": repo }));
+        assert_eq!(result["isError"], false, "{result}");
+        let s = &result["structuredContent"];
+        assert_eq!(s["schema"], "rust-anything/standing@1");
+        assert_eq!(s["clear"], false, "{s}");
+        let lines = s["lift_blockers"].as_array().unwrap();
+        assert!(!lines.is_empty(), "{s}");
+        // Les lignes sont celles de `lift_blockers`, pas une copie.
+        assert!(
+            lines
+                .iter()
+                .all(|l| lift::is_obligation_blocker(l.as_str().unwrap())),
+            "{s}"
+        );
+        let direct = crate::obligations::standing::standing(&repo).unwrap();
+        assert_eq!(
+            s["lift_blockers"],
+            json!(crate::obligations::standing::lift_blockers(
+                &direct,
+                &repo.display().to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn obligations_check_fails_when_the_standing_cannot_be_computed() {
+        let repo = scratch_repo("check-bad");
+        std::fs::write(
+            repo.join("rust/obligations-decisions.toml"),
+            "waive = [this is not toml",
+        )
+        .unwrap();
+        let result = tool_call("obligations_check", json!({ "repo": repo }));
+        assert_eq!(result["isError"], true, "{result}");
+        let s = &result["structuredContent"];
+        assert!(s.get("clear").is_none(), "no clear without a standing: {s}");
+        assert!(
+            s["message"]
+                .as_str()
+                .unwrap()
+                .contains("obligations-decisions.toml"),
+            "{s}"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn obligations_returns_the_ledger_or_the_evidence_and_writes_nothing() {
+        let repo = fixture("obligations-py-cli");
+        let ledger = tool_call("obligations", json!({ "repo": repo, "lang": "python" }));
+        assert_eq!(ledger["isError"], false, "{ledger}");
+        assert_eq!(
+            ledger["structuredContent"]["schema"],
+            "rust-anything/obligations@1"
+        );
+        let evidence = tool_call("obligations", json!({ "repo": repo, "evidence": true }));
+        assert_eq!(evidence["isError"], false, "{evidence}");
+        assert_eq!(
+            evidence["structuredContent"]["schema"],
+            "rust-anything/evidence@1"
+        );
+        let bad = tool_call("obligations", json!({ "repo": repo, "lang": "cobol" }));
+        assert_eq!(bad["isError"], true);
+        assert!(!repo.join("rust").exists(), "a read must not create files");
+    }
+
+    #[test]
+    fn obligations_fallbacks_needs_a_journal_and_reads_it() {
+        let repo = scratch_repo("fallbacks");
+        for args in [
+            json!({ "repo": repo }),
+            json!({ "repo": repo, "journals": [] }),
+        ] {
+            let result = tool_call("obligations_fallbacks", args);
+            assert_eq!(result["isError"], true);
+            assert_eq!(
+                result["structuredContent"]["code"], "invalid_arguments",
+                "{result}"
+            );
+        }
+        let odd = tool_call(
+            "obligations_fallbacks",
+            json!({ "repo": repo, "journals": ["a", 3] }),
+        );
+        assert_eq!(odd["isError"], true, "{odd}");
+        let journal = repo.join("journal.jsonl");
+        std::fs::write(&journal, "").unwrap();
+        let ok = tool_call(
+            "obligations_fallbacks",
+            json!({ "repo": repo, "journals": [journal] }),
+        );
+        // Le tri, `write` et `inputs` par l'outil sont dans tests/obligations_fallbacks.rs
+        // (`the_mcp_tool_...`); ici l'appel arrive jusqu'à `run_fallbacks`: il demande l'état du
+        // front door que ce dépôt n'a pas.
+        assert_eq!(ok["isError"], true, "{ok}");
+        assert!(
+            ok["structuredContent"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("app front-door"),
+            "{ok}"
+        );
+        assert!(
+            !repo.join("rust/obligations-fallbacks.jsonl").exists(),
+            "without `write` nothing is stored"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_lift_refused_for_the_obligations_is_an_error_with_its_own_code() {
+        let repo = fixture("obligations-py-cli");
+        let lines = lift::obligation_blockers(&repo, "repo");
+        assert!(!lines.is_empty());
+        let refused = |blockers: Vec<String>| lift::LiftOutcome {
+            lifted: false,
+            blockers,
+            checklist: Vec::new(),
+            units: Vec::new(),
+            removed: Vec::new(),
+            binary: None,
+            replay: None,
+            stage: None,
+        };
+        let mut blockers = vec!["unit-rs: gate fails (clippy): run `rust-anything gate x`".into()];
+        blockers.extend(lines.clone());
+        let err = lift_result(refused(blockers.clone()))
+            .unwrap_err()
+            .to_string();
+        for line in &blockers {
+            assert!(err.contains(line.as_str()), "every blocker stays: {err}");
+        }
+        let f = failure(&err, &json!({ "repo": "repo" }));
+        assert_eq!(f["code"], "obligations_open");
+        assert_eq!(f["retryable"], false);
+        assert_eq!(f["next"], "rust-anything obligations repo --check");
+        // Sans phrase du registre, un refus reste un résultat.
+        let plain = lift_result(refused(vec!["replay: 2 of 9 cases failed".into()])).unwrap();
+        assert_eq!(plain["lifted"], false);
+        assert_eq!(plain["blockers"][0], "replay: 2 of 9 cases failed");
+    }
+
+    #[test]
+    fn a_lift_that_could_not_read_the_obligations_is_obligations_open_too() {
+        let repo = scratch_repo("unchecked");
+        std::fs::write(repo.join("rust/obligations-bindings.toml"), "[[bind").unwrap();
+        let lines = lift::obligation_blockers(&repo, "repo");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with(lift::OBLIGATIONS_UNCHECKED),
+            "{lines:?}"
+        );
+        assert_eq!(
+            failure(&lines[0], &json!({ "repo": "r" }))["code"],
+            "obligations_open"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
@@ -2463,6 +2856,35 @@ mod tests {
             }
         }
         assert!(failure("something else broke", &args)["next"].is_null());
+
+        // Le registre ouvert: reconnu par les textes que `lift` écrit (la lecture qui échoue, une
+        // phrase de `lift_blockers`), pas par des copies; un autre blocage reste `failed`.
+        let unchecked = format!(
+            "{}invalid rust/obligations-decisions.toml",
+            lift::OBLIGATIONS_UNCHECKED
+        );
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/obligations-py-cli");
+        let written = lift::obligation_blockers(&fixture, "rust/slug");
+        assert!(!written.is_empty());
+        let mut texts = vec![unchecked, written.join("\n")];
+        texts.push(format!("replay failed\n{}", written[0]));
+        for text in &texts {
+            let f = failure(text, &args);
+            assert_eq!(f["code"], "obligations_open", "{text}");
+            assert_eq!(f["retryable"], false, "{text}");
+            assert_eq!(
+                f["next"], "rust-anything obligations rust/slug --check",
+                "{text}"
+            );
+        }
+        assert_eq!(
+            failure(
+                "rust/slug: gate fails (clippy): run `rust-anything gate x`",
+                &args
+            )["code"],
+            "failed"
+        );
     }
 
     #[test]
@@ -2583,6 +3005,16 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(text.contains("/repo") && text.contains("# Whole app to a pure Rust app"));
+        // La consigne d'ouverture: le port n'est fini que registre vide et lift passé.
+        let opening = text.split("Follow this guide").next().unwrap();
+        assert!(
+            opening.contains("rust-anything obligations /repo --check")
+                && opening.contains("lists nothing")
+                && opening.contains("Waiving an obligation, attesting a family or binding")
+                && opening.contains("`app lift` has passed"),
+            "{opening}"
+        );
+        assert!(opening.contains("the user's decision"), "{opening}");
         assert_eq!(get(5, "port_unit", json!({}))["error"]["code"], -32602);
         assert_eq!(
             get(6, "nope", json!({ "path": "/repo" }))["error"]["code"],

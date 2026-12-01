@@ -576,6 +576,55 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// List what the original offers, read from its source: exports, commands, flags, routes,
+    /// environment variables and the places where it fails on purpose. A family that could not
+    /// be listed in full says so, and only exports are ever called complete: commands, flags,
+    /// routes and environment variables list what the detectors recognise, for a person to
+    /// attest. Inventory only: the exit code is 0, except with `--check`. `obligations waive` and
+    /// `obligations attest` record the decisions that `app lift` asks for.
+    #[command(args_conflicts_with_subcommands = true)]
+    Obligations {
+        #[command(subcommand)]
+        action: Option<ObligationsCmd>,
+        /// Repository root.
+        #[arg(default_value = ".")]
+        repo: PathBuf,
+        /// Say what blocks `app lift` in this repository and how to unblock it, and exit 1 when
+        /// anything does: an obligation no recorded case exercises that nobody waived, a family
+        /// that is not complete and that nobody attested (or whose attestation no longer matches
+        /// the ledger), an expected output file with a `...` line that matches any number of
+        /// lines or that cannot be opened, and an entry of rust/obligations-fallbacks.jsonl that no
+        /// recorded case, no registry entry and no waiver covers. It is an error when rust/obligations-bindings.toml or
+        /// rust/obligations-decisions.toml is invalid. With `--json` it prints the standing
+        /// (schema `rust-anything/standing@1`).
+        #[arg(long, conflicts_with_all = ["lang", "write", "evidence"])]
+        check: bool,
+        /// Source language; detected from the repository when omitted.
+        #[arg(long, value_enum)]
+        lang: Option<rust_anything::lang::Lang>,
+        /// Write the ledger to rust/OBLIGATIONS.json in the repository instead of printing it.
+        #[arg(long, conflicts_with = "json")]
+        write: bool,
+        /// Print the machine-readable ledger (schema `rust-anything/obligations@1`).
+        #[arg(long)]
+        json: bool,
+        /// Link each obligation to the recorded cases that exercise it, and list the ones with
+        /// no case, each with a candidate input. With `--json` it prints the evidence (schema
+        /// `rust-anything/evidence@1`); with `--write` it also writes
+        /// rust/OBLIGATIONS.evidence.json. Only recorded files are read and nothing runs. A file
+        /// that does not open (a link that leaves the repository, a link to nothing) or that is
+        /// not text is listed under "Not read", and the exit code stays 0, as it does when cases
+        /// are missing; so is a `.toml` that is not a regular file. It is an error when
+        /// rust/obligations-bindings.toml does not open or is invalid, or when a recorded case
+        /// `.toml` that opens does not parse as a case. A CLI case is read only when all four hold:
+        /// it records exit code 0 (a missing `status` is 0); it has no help or version spelling
+        /// (`--help`, `-h`, `--version`, `-V`), even declared; every option before `--` is declared
+        /// for its command; and, when the project declares commands, its first argument is a
+        /// declared command or alias, followed by a declared subcommand when it has any. The
+        /// others are listed in the notes with the reason; an explicit binding still holds.
+        #[arg(long)]
+        evidence: bool,
+    },
     /// Check the language runtimes, the agent setup and the MCP server, with the command that
     /// fixes each problem. Exits 1 when something required is missing.
     Doctor {
@@ -644,6 +693,69 @@ enum SpecCmd {
         #[arg(long)]
         case: Option<String>,
         /// Print the machine-readable report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// What a person decides about the obligations `app lift` stops on.
+#[derive(Subcommand)]
+enum ObligationsCmd {
+    /// Waive obligations no recorded case exercises, with the reason: it writes an ADR in
+    /// rust/DECISIONS.md and an entry in rust/obligations-decisions.toml. An item is an exact id
+    /// or a pattern with `*`, expanded now into the ids that block today. It refuses (and writes
+    /// nothing) an item that is not blocking, that is already waived, or that names a file that
+    /// could not be opened, and a reason that is empty or on several lines.
+    Waive {
+        /// Obligation ids (`export:src/a.ts#f`) or patterns with `*` (`export:src/*`).
+        #[arg(required = true)]
+        items: Vec<String>,
+        /// Why these obligations need no recorded case; it goes in the ADR.
+        #[arg(long)]
+        reason: String,
+        /// Repository root.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Attest families the ledger cannot prove complete, with the reason: it writes an ADR and an
+    /// entry that holds the state and a fingerprint of the family, so it stops holding when the
+    /// ledger of that family changes. It refuses a family that is complete, one already attested
+    /// with the current ledger, and an empty reason.
+    Attest {
+        /// Families: export, command, flag, route, env or error-path.
+        #[arg(required = true)]
+        families: Vec<rust_anything::obligations::Family>,
+        /// Why a person vouches for the listed family; it goes in the ADR.
+        #[arg(long)]
+        reason: String,
+        /// Repository root.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Read the fallback journals a generated front door wrote (set `RUST_ANYTHING_FALLBACK_JOURNAL`
+    /// to a file when running it) and sort each distinct command line or request: refused by the
+    /// original (counted, not blocking), already recorded, explained by the registry, or outside
+    /// the registry. A journal with a bad line is refused whole, with every fault and its file:line.
+    /// `--write` stores the entries outside the registry in rust/obligations-fallbacks.jsonl,
+    /// where `app lift` stops on them until a case is recorded, the registry explains them, or
+    /// `waive` lifts them; that file holds command lines as typed, so review it before
+    /// committing. `--inputs` writes the lines `app record --inputs` reads for the entries outside
+    /// the registry and for the explained ones a case would cover; a stdin or a body is never in
+    /// the journal, so such an entry is listed to be completed by hand.
+    Fallbacks {
+        /// Journal files (JSON lines).
+        #[arg(required = true)]
+        journals: Vec<PathBuf>,
+        /// Repository root.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Store the entries outside the registry in rust/obligations-fallbacks.jsonl.
+        #[arg(long)]
+        write: bool,
+        /// Write `app record --inputs` lines to this file.
+        #[arg(long)]
+        inputs: Option<PathBuf>,
+        /// Print the machine-readable report (schema `rust-anything/fallbacks@1`).
         #[arg(long)]
         json: bool,
     },
@@ -895,7 +1007,13 @@ enum AppCmd {
     /// Make `rust/app` a pure Rust app, once replay passes with fallback rate 0 and every unit
     /// passes gate: removes the fallback and the kill switches, turns the units into plain
     /// libraries, runs the lift checklist and replays the pure binary. Checked on a copy first;
-    /// the original stays in place.
+    /// the original stays in place. It also refuses while something the original offers is
+    /// undecided: an obligation no recorded case exercises that nobody waived, a family that is
+    /// not complete and that nobody attested (or whose attestation no longer matches), an
+    /// expected output file with a `...` line that matches any number of lines, or invalid
+    /// obligations files. Each line names the command that unblocks it
+    /// (`rust-anything obligations waive`, `rust-anything obligations attest`), and
+    /// `rust-anything obligations <repo> --check` lists them all.
     Lift {
         /// Repository root.
         #[arg(default_value = ".")]
@@ -2176,6 +2294,123 @@ fn run() -> Result<ExitCode> {
                 say_raw!("{}", rust_anything::audit::text(&log));
             }
         }
+        Cmd::Obligations {
+            action: Some(action),
+            ..
+        } => match action {
+            ObligationsCmd::Waive {
+                items,
+                reason,
+                repo,
+            } => {
+                let done = rust_anything::obligations::standing::waive(&repo, &items, &reason)?;
+                say!(
+                    "Waived {} under {}, written in {} and {}:",
+                    done.items.len(),
+                    done.adr,
+                    rust_anything::obligations::standing::ADR_FILE,
+                    rust_anything::obligations::standing::DECISIONS_FILE
+                );
+                for id in &done.items {
+                    say!("  {id}");
+                }
+            }
+            ObligationsCmd::Attest {
+                families,
+                reason,
+                repo,
+            } => {
+                let done = rust_anything::obligations::standing::attest(&repo, &families, &reason)?;
+                let names: Vec<&str> = done.families.iter().map(|f| f.label()).collect();
+                say!(
+                    "Attested {} under {}, written in {} and {}.",
+                    names.join(", "),
+                    done.adr,
+                    rust_anything::obligations::standing::ADR_FILE,
+                    rust_anything::obligations::standing::DECISIONS_FILE
+                );
+            }
+            ObligationsCmd::Fallbacks {
+                journals,
+                repo,
+                write,
+                inputs,
+                json,
+            } => {
+                let report = rust_anything::obligations::standing::run_fallbacks(
+                    &rust_anything::obligations::standing::FallbacksOptions {
+                        repo: &repo,
+                        journals: &journals,
+                        write,
+                        inputs: inputs.as_deref(),
+                    },
+                )?;
+                if json {
+                    say!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    say_raw!(
+                        "{}",
+                        rust_anything::obligations::standing::fallbacks_text(&report)
+                    );
+                }
+            }
+        },
+        Cmd::Obligations {
+            action: None,
+            repo,
+            check: true,
+            json,
+            ..
+        } => {
+            let standing = rust_anything::obligations::standing::standing(&repo)?;
+            if json {
+                say!("{}", serde_json::to_string_pretty(&standing)?);
+            } else {
+                say_raw!(
+                    "{}",
+                    rust_anything::obligations::standing::standing_text(&standing)
+                );
+            }
+            if standing.blocks() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Cmd::Obligations {
+            action: None,
+            repo,
+            lang,
+            write,
+            json,
+            evidence,
+            check: false,
+        } => {
+            let ledger = rust_anything::obligations::ledger(&repo, lang)?;
+            if evidence {
+                let found = rust_anything::obligations::evidence::evidence(&repo, &ledger)?;
+                if write {
+                    let path = rust_anything::obligations::write(&repo, &ledger)?;
+                    say!("Wrote {}", path.display());
+                    let path = rust_anything::obligations::evidence::write_evidence(&repo, &found)?;
+                    say!("Wrote {}", path.display());
+                } else if json {
+                    say!("{}", serde_json::to_string_pretty(&found)?);
+                } else {
+                    say_raw!(
+                        "{}",
+                        rust_anything::obligations::evidence::evidence_text(&found)
+                    );
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if json {
+                say!("{}", serde_json::to_string_pretty(&ledger)?);
+            } else if write {
+                let path = rust_anything::obligations::write(&repo, &ledger)?;
+                say!("Wrote {}", path.display());
+            } else {
+                say_raw!("{}", rust_anything::obligations::text(&ledger));
+            }
+        }
         Cmd::Doctor { json } => {
             let report = rust_anything::doctor::run();
             if json {
@@ -2392,6 +2627,10 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                     outcome.kept.join(", ")
                 );
             }
+            say_raw!(
+                "{}",
+                rust_anything::obligations::evidence::after_record(&repo)
+            );
         }
         AppCmd::Replay {
             repo,

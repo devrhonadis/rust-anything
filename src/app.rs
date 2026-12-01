@@ -23,6 +23,9 @@ pub const CASES_DIR: &str = "rust/app-cases";
 pub const CONFIG_FILE: &str = "rust-anything.json";
 pub const REPORT_FILE: &str = "replay-report.md";
 pub const FALLBACK_ENV: &str = "RUST_ANYTHING_FALLBACK_LOG";
+/// The variable that makes a generated front door journal its fallbacks (`obligations fallbacks`
+/// reads the file). The writer is `front_door_journal.rs.in`, which spells the same name.
+pub const JOURNAL_ENV: &str = "RUST_ANYTHING_FALLBACK_JOURNAL";
 pub const BUILTIN_NORMALIZERS: [&str; 3] = ["timestamps", "uuids", "key-order"];
 pub(crate) const SCHEMA: &str = "rust-anything/app-cases@1";
 pub(crate) const MAX_TRAPS: usize = 300;
@@ -205,12 +208,18 @@ impl CaseMeta {
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        Ok(Some(serde_json::from_str(&text).with_context(|| {
+        Ok(Some(Self::parse(&text).with_context(|| {
             format!(
                 "parsing {}: record again with `rust-anything app record`",
                 path.display()
             )
         })?))
+    }
+
+    /// The file's text as `load` reads it, for a caller that opens the file itself (the
+    /// obligations' wildcard sweep, under its own guard).
+    pub(crate) fn parse(text: &str) -> serde_json::Result<CaseMeta> {
+        serde_json::from_str(text)
     }
 
     pub(crate) fn save(&mut self, dir: &Path) -> Result<()> {
@@ -221,6 +230,19 @@ impl CaseMeta {
         )
         .with_context(|| format!("writing {}", dir.join(META_FILE).display()))
     }
+}
+
+/// Whether `replay` reads `[..]` and `...` lines as wildcards in `field` of a case, given what
+/// `app record` kept of it: a case it wrote reads them only where it made them, and a legacy or
+/// hand-written case (no entry) reads them everywhere, as it always did. The one definition:
+/// `check` compares with it, and the obligations' wildcard sweep asks it which fields to examine.
+pub(crate) fn wild_in(entry: Option<&CaseEntry>, field: &str) -> bool {
+    entry.is_none_or(|e| e.wild.iter().any(|f| f == field))
+}
+
+/// The name of a written file's field, as `check` compares it and as a case's `wild` list holds it.
+pub(crate) fn file_field(path: &Path) -> String {
+    format!("file {}", path.display())
 }
 
 /// A fingerprint of everything that makes up one case: its `.toml`, input and expected output.
@@ -394,6 +416,12 @@ impl Normalizers {
             float_files,
             unordered: config.unordered.clone(),
         })
+    }
+
+    /// Whether `path` (relative to the case's `.out` folder) is a float file: it is compared as
+    /// floats of this width, never as text.
+    pub(crate) fn float_file(&self, path: &Path) -> Option<usize> {
+        self.float_files.get(path).copied()
     }
 
     /// Whether the original's runs disagreed on the line order of this case's `field`.
@@ -642,6 +670,9 @@ fn run_in(
         // is piped. UTF-8 keeps generated Unicode traps recordable; a case can still override it.
         cmd.env("PYTHONIOENCODING", "utf-8");
     }
+    // Le journal des replis est une affaire du front door lancé à la main: une variable exportée dans
+    // le shell ne doit pas faire écrire les rejeux (ni l'original) dans un journal.
+    cmd.env_remove(JOURNAL_ENV);
     for key in &case.env_remove {
         cmd.env_remove(key);
     }
@@ -1156,6 +1187,30 @@ fn line_matches_within(expected: &str, actual: &str, tol: Option<f64>) -> bool {
         })
 }
 
+/// The expected line that stands for any number of lines (trycmd's `...`). The one definition:
+/// `text_matches` reads it, and the obligations' standing asks `has_line_wildcard` which recorded
+/// files hold one.
+const LINE_WILDCARD: &str = "...";
+
+/// Whether an expected line is the any-number-of-lines wildcard.
+fn is_line_wildcard(line: &str) -> bool {
+    line == LINE_WILDCARD
+}
+
+/// Whether expected text holds a line `text_matches` takes for any number of lines.
+pub(crate) fn has_line_wildcard(text: &str) -> bool {
+    lines(text).into_iter().any(is_line_wildcard)
+}
+
+/// Whether `compare` reads `...` lines as wildcards in an expected file, given what the recording
+/// says of that file: `binary` text is compared as bytes, and a file whose line order the
+/// original's own runs disagreed on (`unordered`) is compared line against line. A float file is
+/// compared by value and never reaches `compare`, so the caller leaves it out. Content that is
+/// not UTF-8 is compared as bytes too; the caller checks that, since it holds the bytes.
+pub(crate) fn reads_line_wildcards(binary: bool, unordered: bool) -> bool {
+    !binary && !unordered
+}
+
 /// trycmd's matching: `[..]` is any text within a line, a `...` line is any number of lines.
 fn text_matches(expected: &str, actual: &str, tol: Option<f64>) -> bool {
     // The final newline is part of the output, and `lines` leaves it out.
@@ -1169,7 +1224,7 @@ fn text_matches(expected: &str, actual: &str, tol: Option<f64>) -> bool {
     for line in e.iter().rev() {
         let mut cur = vec![false; m + 1];
         for j in (0..=m).rev() {
-            cur[j] = if *line == "..." {
+            cur[j] = if is_line_wildcard(line) {
                 next[j] || (j < m && cur[j + 1])
             } else {
                 j < m && line_matches_within(line, a[j], tol) && next[j + 1]
@@ -2857,9 +2912,8 @@ enum Expect {
 struct Spec {
     name: String,
     case: Case,
-    stdout: Option<Vec<u8>>,
-    stderr: Option<Vec<u8>>,
-    effects: Option<Vec<u8>>,
+    /// The expected texts `replay` compares, by field (`CLI_TEXT_FIELDS`).
+    texts: BTreeMap<&'static str, Vec<u8>>,
     status: Expect,
     out_dir: Option<PathBuf>,
     removed: Option<Vec<PathBuf>>,
@@ -2907,16 +2961,19 @@ pub(crate) fn cases_with_normalized_file_names(
     Ok(cases)
 }
 
-fn load_spec(dir: &Path, path: &Path) -> Result<Spec> {
-    let name = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let doc: DocumentMut = text
-        .parse()
-        .with_context(|| format!("parsing {}", path.display()))?;
+/// What the top of a case's `.toml` says: the arguments, the environment and the expected exit.
+/// The one reader of these keys, for `replay` (through `load_spec`) and for the obligation
+/// evidence, which reads nothing else of a case.
+struct CaseHeader {
+    args: Vec<String>,
+    /// `env.add`; a value that is not a string reads as empty, as `replay` runs it.
+    env: BTreeMap<String, String>,
+    env_remove: Vec<String>,
+    inherit_env: bool,
+    status: Expect,
+}
+
+fn case_header(doc: &DocumentMut, path: &Path) -> Result<CaseHeader> {
     let args = match doc.get("args") {
         Some(item) if item.as_array().is_some() => item
             .as_array()
@@ -2931,34 +2988,74 @@ fn load_spec(dir: &Path, path: &Path) -> Result<Spec> {
         Some(item) => shell_split(item.as_str().unwrap_or_default())?,
         None => Vec::new(),
     };
-    let mut case = Case::new(args);
-    let side = |key: &str| -> Result<Option<Vec<u8>>> {
-        if let Some(s) = doc.get(key).and_then(Item::as_str) {
-            return Ok(Some(s.as_bytes().to_vec()));
-        }
-        let file = dir.join(format!("{name}.{key}"));
-        Ok(if file.exists() {
-            Some(std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?)
-        } else {
-            None
-        })
+    let mut header = CaseHeader {
+        args,
+        env: BTreeMap::new(),
+        env_remove: Vec::new(),
+        inherit_env: true,
+        status: Expect::Code(0),
     };
-    case.stdin = side("stdin")?;
     if let Some(env) = doc.get("env") {
-        case.inherit_env = env.get("inherit").and_then(Item::as_bool).unwrap_or(true);
+        header.inherit_env = env.get("inherit").and_then(Item::as_bool).unwrap_or(true);
         if let Some(add) = env.get("add").and_then(Item::as_table_like) {
             for (k, v) in add.iter() {
-                case.env
+                header
+                    .env
                     .insert(k.to_string(), v.as_str().unwrap_or_default().to_string());
             }
         }
         if let Some(remove) = env.get("remove").and_then(Item::as_array) {
-            case.env_remove = remove
+            header.env_remove = remove
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
         }
     }
+    if let Some(item) = doc.get("status") {
+        header.status = match (item.as_str(), item.get("code").and_then(Item::as_integer)) {
+            (Some("success"), _) => Expect::Code(0),
+            (Some("failed"), _) => Expect::Failed,
+            (Some("interrupted"), _) => Expect::Killed,
+            (Some("skipped"), _) => Expect::Skip,
+            (_, Some(code)) => Expect::Code(i32::try_from(code).unwrap_or(i32::MAX)),
+            _ => bail!("{}: unknown `status`", path.display()),
+        };
+    }
+    Ok(header)
+}
+
+fn load_spec(dir: &Path, path: &Path) -> Result<Spec> {
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let doc: DocumentMut = text
+        .parse()
+        .with_context(|| format!("parsing {}", path.display()))?;
+    let header = case_header(&doc, path)?;
+    let mut case = Case::new(header.args);
+    let side = |key: &str| -> Result<Option<Vec<u8>>> {
+        match expected_source(&doc, &name, key) {
+            ExpectedSource::Inline(s) => Ok(Some(s.into_bytes())),
+            ExpectedSource::File(file) => {
+                let file = dir.join(file);
+                Ok(if file.exists() {
+                    Some(
+                        std::fs::read(&file)
+                            .with_context(|| format!("reading {}", file.display()))?,
+                    )
+                } else {
+                    None
+                })
+            }
+        }
+    };
+    case.stdin = side("stdin")?;
+    case.inherit_env = header.inherit_env;
+    case.env = header.env;
+    case.env_remove = header.env_remove;
     let base = if let Some(b) = doc
         .get("fs")
         .and_then(|f| f.get("base"))
@@ -3005,22 +3102,16 @@ fn load_spec(dir: &Path, path: &Path) -> Result<Spec> {
         }
         case.remove = paths;
     }
-    let status = match doc.get("status") {
-        None => Expect::Code(0),
-        Some(item) => match (item.as_str(), item.get("code").and_then(Item::as_integer)) {
-            (Some("success"), _) => Expect::Code(0),
-            (Some("failed"), _) => Expect::Failed,
-            (Some("interrupted"), _) => Expect::Killed,
-            (Some("skipped"), _) => Expect::Skip,
-            (_, Some(code)) => Expect::Code(i32::try_from(code).unwrap_or(i32::MAX)),
-            _ => bail!("{}: unknown `status`", path.display()),
-        },
-    };
-    let out_dir = dir.join(format!("{name}.out"));
+    let status = header.status;
+    let out_dir = dir.join(out_dir_name(&name));
+    let mut texts = BTreeMap::new();
+    for field in CLI_TEXT_FIELDS {
+        if let Some(bytes) = side(field)? {
+            texts.insert(field, bytes);
+        }
+    }
     Ok(Spec {
-        stdout: side("stdout")?,
-        stderr: side("stderr")?,
-        effects: side(crate::effects::EXT)?,
+        texts,
         status,
         out_dir: out_dir.is_dir().then_some(out_dir),
         removed: side(REMOVED_EXT)?.map(|bytes| {
@@ -3030,10 +3121,44 @@ fn load_spec(dir: &Path, path: &Path) -> Result<Spec> {
                 .map(PathBuf::from)
                 .collect()
         }),
-        binary: doc.get("binary").and_then(Item::as_bool).unwrap_or(false),
+        binary: case_is_binary(&doc),
         name,
         case,
     })
+}
+
+/// The expected texts of a CLI case that `replay` compares with `compare`, so with the `...`
+/// line wildcard. The one list: `load_spec` reads these, `replay` compares these, and the
+/// obligations' standing sweeps these for a wildcard. A field compared anywhere else must be
+/// added here, or the sweep would miss it.
+pub(crate) const CLI_TEXT_FIELDS: [&str; 3] = ["stdout", "stderr", crate::effects::EXT];
+
+/// Where `replay` reads one expected value of a CLI case.
+pub(crate) enum ExpectedSource {
+    /// The text is the value of the key in the case's `.toml`; the neighbouring file is not read.
+    Inline(String),
+    /// No text key: the file `<name>.<key>` next to the `.toml`, when it exists.
+    File(String),
+}
+
+/// Where `replay` reads the expected `key` of the case `name` from. The one place that says it.
+pub(crate) fn expected_source(doc: &DocumentMut, name: &str, key: &str) -> ExpectedSource {
+    match doc.get(key).and_then(Item::as_str) {
+        Some(text) => ExpectedSource::Inline(text.to_string()),
+        None => ExpectedSource::File(format!("{name}.{key}")),
+    }
+}
+
+/// The folder of files a CLI case expects the run to write, next to its `.toml`. `replay` reads
+/// it only when it is a folder (a link to one counts).
+pub(crate) fn out_dir_name(name: &str) -> String {
+    format!("{name}.out")
+}
+
+/// Whether a CLI case marks its streams as bytes (`binary = true`): they are then compared
+/// without the wildcard.
+pub(crate) fn case_is_binary(doc: &DocumentMut) -> bool {
+    doc.get("binary").and_then(Item::as_bool).unwrap_or(false)
 }
 
 fn float_width(format: &str) -> Result<usize> {
@@ -3420,7 +3545,7 @@ fn check(
     let run = run_case(command, repo, &spec.case, timeout, effects, base, false)?;
     // A case `app record` wrote reads wildcards only where it made them; a legacy or hand-written
     // case reads them everywhere, as it always did.
-    let wild_in = |field: &str| entry.is_none_or(|e| e.wild.iter().any(|f| f == field));
+    let wild_in = |field: &str| wild_in(entry, field);
     let mut problems = Vec::new();
     let status_ok = match (&spec.status, &run.status) {
         (Expect::Code(e), Status::Code(a)) => e == a,
@@ -3455,18 +3580,16 @@ fn check(
         );
     }
     let no_effects = Vec::new();
-    for (field, expected, actual) in [
-        ("stdout", &spec.stdout, &run.stdout),
-        ("stderr", &spec.stderr, &run.stderr),
-        (
-            crate::effects::EXT,
-            &spec.effects,
-            run.effects.as_ref().unwrap_or(&no_effects),
-        ),
-    ] {
+    for field in CLI_TEXT_FIELDS {
+        let actual = match field {
+            "stdout" => &run.stdout,
+            "stderr" => &run.stderr,
+            crate::effects::EXT => run.effects.as_ref().unwrap_or(&no_effects),
+            other => bail!("no run output named `{other}` to compare"),
+        };
         let unordered = norm.unordered(&spec.name, field);
         let wild = wild_in(field);
-        if let Some(expected) = expected
+        if let Some(expected) = spec.texts.get(field)
             && let Some(detail) = compare_with(norm, expected, actual, spec.binary, unordered, wild)
         {
             problems.push(Problem::new(field, detail).at(locate_with(
@@ -3541,7 +3664,7 @@ fn check(
         let recorded = read_files(out_dir);
         let pairs = norm.pair_files(recorded.keys(), run.files.keys());
         for (path, expected) in recorded {
-            let field = format!("file {}", path.display());
+            let field = file_field(&path);
             if let Some(other) = pairs.get(&path) {
                 paired.insert(other.clone());
             }
@@ -3552,7 +3675,7 @@ fn check(
                 ),
                 Some(actual) => {
                     let unordered = norm.unordered(&spec.name, &field);
-                    let width = norm.float_files.get(&path).copied();
+                    let width = norm.float_file(&path);
                     let detail = match width {
                         Some(width) => {
                             compare_floats(&expected, actual, width, norm.float_tolerance)
@@ -3733,10 +3856,10 @@ pub(crate) fn case_previews(dir: &Path) -> Result<Vec<CasePreview>> {
     paths
         .iter()
         .map(|p| {
-            load_spec(dir, p).map(|s| CasePreview {
+            load_spec(dir, p).map(|mut s| CasePreview {
+                stdout: s.texts.remove("stdout"),
                 name: s.name,
                 args: s.case.args,
-                stdout: s.stdout,
             })
         })
         .collect()
@@ -3747,6 +3870,76 @@ pub(crate) fn recorded_args(repo: &Path) -> Result<Vec<(Vec<String>, bool)>> {
     Ok(load_specs(&cases_dir(repo))?
         .into_iter()
         .map(|s| (s.case.args, matches!(s.status, Expect::Code(0))))
+        .collect())
+}
+
+/// What a recorded CLI case expects of the exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordedStatus {
+    Code(i32),
+    Failed,
+    Interrupted,
+    Skipped,
+}
+
+/// A recorded CLI case, as much as the obligation ledger reads of it: the top of its `.toml`,
+/// nothing else (no `fs.base`, no `.stdin`, no `.out` folder).
+#[derive(Debug, Clone)]
+pub(crate) struct RecordedCase {
+    pub name: String,
+    pub args: Vec<String>,
+    /// The variables the case adds to the environment (`env.add`), with their values; a value
+    /// that is not a string is empty.
+    pub env_add: BTreeMap<String, String>,
+    pub status: RecordedStatus,
+    /// Where the case's stdin is: the text in the `.toml` or the file `<name>.stdin`. The file is
+    /// read by whoever needs it, under the repository's guard.
+    pub stdin: RecordedStdin,
+}
+
+/// The stdin of a recorded CLI case, as `replay` finds it (`expected_source`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecordedStdin {
+    Inline(String),
+    /// The file `<name>.stdin` next to the `.toml`, when it exists; the name is the file's name.
+    File(String),
+}
+
+/// The case `name` from the text of its `.toml`; an error when the text is not a case.
+pub(crate) fn recorded_case(name: &str, text: &str) -> Result<RecordedCase> {
+    let label = Path::new(name);
+    let doc: DocumentMut = text
+        .parse()
+        .with_context(|| format!("parsing {}", label.display()))?;
+    let header = case_header(&doc, label)?;
+    Ok(RecordedCase {
+        name: name.to_string(),
+        args: header.args,
+        env_add: header.env,
+        status: match header.status {
+            Expect::Code(c) => RecordedStatus::Code(c),
+            Expect::Failed => RecordedStatus::Failed,
+            Expect::Killed => RecordedStatus::Interrupted,
+            Expect::Skip => RecordedStatus::Skipped,
+        },
+        stdin: match expected_source(&doc, name, "stdin") {
+            ExpectedSource::Inline(text) => RecordedStdin::Inline(text),
+            ExpectedSource::File(file) => RecordedStdin::File(file),
+        },
+    })
+}
+
+/// A line of `--inputs` as the tests read it: name, arguments, stdin.
+#[cfg(test)]
+pub(crate) type TestInput = (Option<String>, Vec<String>, Option<Vec<u8>>);
+
+/// `read_inputs` for the tests of the fallback journal: the lines it writes must be ones
+/// `app record --inputs` reads. Each is the name, the arguments and the stdin.
+#[cfg(test)]
+pub(crate) fn read_inputs_for_test(path: &Path) -> Result<Vec<TestInput>> {
+    Ok(read_inputs(path)?
+        .into_iter()
+        .map(|(name, case)| (name, case.args, case.stdin))
         .collect())
 }
 
@@ -3858,16 +4051,15 @@ fn replay_cases(opts: &ReplayOptions) -> Result<ReplayOutcome> {
                 }
             }
             None => {
-                let texts = [&spec.stdout, &spec.stderr, &spec.effects];
                 let in_files = spec.out_dir.as_deref().is_some_and(|d| {
                     read_files(d)
                         .values()
                         .any(|b| has_wildcard_text(&String::from_utf8_lossy(b)))
                 });
                 if in_files
-                    || texts
-                        .iter()
-                        .filter_map(|t| t.as_deref())
+                    || spec
+                        .texts
+                        .values()
                         .any(|t| has_wildcard_text(&String::from_utf8_lossy(t)))
                 {
                     legacy += 1;
@@ -4514,6 +4706,37 @@ mod tests {
         assert!(compare(&norm, e, b"y=2\nx=2\n", false, true).is_some());
         assert!(compare(&norm, e, b"x=1\n", false, true).is_some());
         assert!(compare(&norm, e, b"y=2\nx=1\n", false, false).is_some());
+    }
+
+    #[test]
+    fn the_wildcard_definition_agrees_with_what_compare_does() {
+        let norm = norm_with_tolerance(None);
+        let expected = b"first\n...\nlast\n";
+        let actual = b"first\nmiddle one\nmiddle two\nlast\n";
+        // The definition says `compare` reads the `...` line, and it does: the lines in between
+        // are not the same, and the text still matches.
+        assert!(has_line_wildcard("first\n...\nlast\n"));
+        assert!(reads_line_wildcards(false, false));
+        assert!(compare(&norm, expected, actual, false, false).is_none());
+        // Binary text and unordered lines are compared without it, and the definition says so.
+        assert!(!reads_line_wildcards(true, false));
+        assert!(compare(&norm, expected, actual, true, false).is_some());
+        assert!(!reads_line_wildcards(false, true));
+        assert!(compare(&norm, expected, actual, false, true).is_some());
+        // Only a line that is exactly `...` is one; `[..]` and longer lines are not.
+        assert!(!has_line_wildcard("a ...\n....\n [..]\n"));
+        // A `\r` is part of the line since `lines` keeps it, so `...\r` is text, for both.
+        assert!(!has_line_wildcard("a\r\n...\r\n"));
+        assert!(
+            compare(
+                &norm,
+                b"a\r\n...\r\nz\r\n",
+                b"a\r\nb\r\nz\r\n",
+                false,
+                false
+            )
+            .is_some()
+        );
     }
 
     #[test]

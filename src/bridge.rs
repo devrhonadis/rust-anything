@@ -710,8 +710,15 @@ impl Manifest {
                 path.display()
             )
         })?;
+        Self::parse(&text, crate_dir)
+    }
+
+    /// The manifest written in `text`, as found in `crate_dir`: `load` without the reading, for a
+    /// caller that opens the file itself.
+    pub fn parse(text: &str, crate_dir: &Path) -> Result<Self> {
+        let path = crate_dir.join(MANIFEST);
         let mut manifest: Self =
-            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+            serde_json::from_str(text).with_context(|| format!("parsing {}", path.display()))?;
         if manifest.root.is_relative() {
             let resolved = crate_dir.join(&manifest.root);
             let resolved = resolved.canonical().unwrap_or(resolved);

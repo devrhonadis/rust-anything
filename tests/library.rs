@@ -311,6 +311,20 @@ fn a_c_library_lifts_to_one_pure_rust_crate() {
     assert_eq!(replay.passed, replay.total, "{:?}", replay.failures);
     assert_eq!(replay.fallback.unwrap().cases, 0);
 
+    // Le port rejoue, mais ce que l'original offre reste à décider : refus pour cela seul.
+    let undecided = lift::lift(&LiftOptions { repo: &repo }).unwrap();
+    assert!(!undecided.lifted);
+    assert!(
+        !undecided.blockers.is_empty()
+            && undecided
+                .blockers
+                .iter()
+                .all(|b| b.contains("rust-anything obligations")),
+        "{:?}",
+        undecided.blockers
+    );
+    common::decide_obligations(&repo);
+
     let lifted = lift::lift(&LiftOptions { repo: &repo }).unwrap();
     assert!(lifted.lifted, "{:?}", lifted.blockers);
     assert!(
