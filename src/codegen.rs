@@ -2083,7 +2083,32 @@ pub fn ensure_deps(cargo: &str, kind: Kind, api: &PortApi, js: bool) -> Result<S
     if kind == Kind::Pyo3 {
         add_python_module_feature(&mut doc)?;
     }
+    add_cdylib(&mut doc)?;
     Ok(doc.to_string())
+}
+
+/// The bindings load from a `cdylib`, which `app lift` takes out of a unit's `crate-type` when it
+/// makes the unit a plain library: put it back, keeping the kinds the crate has (`rlib` when it
+/// sets none, which is what `rust/app` links against).
+fn add_cdylib(doc: &mut toml_edit::DocumentMut) -> Result<(), String> {
+    let lib = doc
+        .entry("lib")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_like_mut()
+        .ok_or("Cargo.toml: [lib] is not a table")?;
+    let mut kinds = match lib.get("crate-type") {
+        None => toml_edit::Array::from_iter(["rlib"]),
+        Some(item) => item
+            .as_array()
+            .ok_or("Cargo.toml: [lib] crate-type is not an array")?
+            .clone(),
+    };
+    if kinds.iter().any(|k| k.as_str() == Some("cdylib")) {
+        return Ok(());
+    }
+    kinds.insert(0, "cdylib");
+    lib.insert("crate-type", toml_edit::value(kinds));
+    Ok(())
 }
 
 /// A crate made before the feature existed gets it, on by default: its regenerated `lib.rs`
@@ -2295,6 +2320,40 @@ mod tests {
                 .unwrap()
                 .contains("python-module")
         );
+    }
+
+    #[test]
+    fn a_crate_the_lift_made_a_plain_library_gets_its_cdylib_back() {
+        let fns = parse_port("/// Port of `a`.\npub fn a(x: String) -> String {\n    x\n}\n");
+        let crate_type = |cargo: &str| {
+            let doc: toml_edit::DocumentMut = cargo.parse().unwrap();
+            doc["lib"]["crate-type"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|k| k.as_str().map(str::to_string))
+                        .collect::<Vec<String>>()
+                })
+                .unwrap_or_default()
+        };
+        // What `app lift` leaves: no `[lib]` at all.
+        let lifted = "[package]\nname = \"x\"\n\n[dependencies]\n";
+        for kind in [Kind::Pyo3, Kind::Napi, Kind::Wasm] {
+            let out = ensure_deps(lifted, kind, &fns, fns.needs_json()).unwrap();
+            assert_eq!(crate_type(&out), ["cdylib", "rlib"], "{out}");
+            // Run again: nothing changes.
+            assert_eq!(
+                ensure_deps(&out, kind, &fns, fns.needs_json()).unwrap(),
+                out
+            );
+        }
+        // Kinds the crate sets stay, and a crate that has cdylib is left as it is.
+        let own = "[package]\nname = \"x\"\n\n[lib]\ncrate-type = [\"staticlib\"]\n";
+        let out = ensure_deps(own, Kind::Pyo3, &fns, fns.needs_json()).unwrap();
+        assert_eq!(crate_type(&out), ["cdylib", "staticlib"]);
+        let template = "[package]\nname = \"x\"\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n";
+        let out = ensure_deps(template, Kind::Napi, &fns, fns.needs_json()).unwrap();
+        assert!(out.contains("crate-type = [\"cdylib\", \"rlib\"]"), "{out}");
     }
 
     #[test]

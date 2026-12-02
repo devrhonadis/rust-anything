@@ -74,8 +74,8 @@ impl Drop for RunFile {
 
 /// The unit's source files, written as a JSON list for the driver (a file, not an argument: any path
 /// survives, and a large unit cannot outgrow the command line): their packages stay importable during
-/// `diff`.
-fn source_files(crate_dir: &Path, manifest: &Manifest) -> Result<RunFile> {
+/// `diff`, and `record` measures which of their lines the cases ran.
+fn source_files(crate_dir: &Path, manifest: &Manifest, stem: &str) -> Result<RunFile> {
     let files: std::collections::BTreeSet<&str> = manifest
         .exports
         .iter()
@@ -86,7 +86,7 @@ fn source_files(crate_dir: &Path, manifest: &Manifest) -> Result<RunFile> {
         .into_iter()
         .map(|f| manifest.root.join(f).to_string_lossy().into_owned())
         .collect();
-    let path = RunFile::new(crate_dir, "diff-sources", "json")?;
+    let path = RunFile::new(crate_dir, stem, "json")?;
     std::fs::write(&path.0, serde_json::to_string(&paths)?)?;
     Ok(path)
 }
@@ -100,6 +100,9 @@ pub fn record(crate_dir: &Path, cases: &[Value], sandbox: Option<&Path>) -> Resu
     let driver = driver(crate_dir)?;
     let out = crate_dir.join(CASES);
     let pending = crate_dir.join(WORK_DIR).join("recording.jsonl");
+    // The lines the cases run in the unit's files, for `recording::python_coverage`.
+    let coverage_files = source_files(crate_dir, &Manifest::load(crate_dir)?, "coverage-sources")?;
+    let coverage_dir = crate_dir.join(WORK_DIR).join(crate::harness::COVERAGE_DIR);
     crate::harness::record_cases(
         cases,
         &crate_dir.join(WORK_DIR),
@@ -112,6 +115,8 @@ pub fn record(crate_dir: &Path, cases: &[Value], sandbox: Option<&Path>) -> Resu
                 .arg("record")
                 .arg(inputs)
                 .arg(part)
+                .env("RUST_ANYTHING_COVERAGE", &coverage_dir)
+                .env("RUST_ANYTHING_COVERAGE_FILES", &coverage_files.0)
                 .env("PYTHONHASHSEED", "0")
                 // Recording must not leave `__pycache__` folders in the source tree.
                 .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -187,13 +192,13 @@ pub fn diff(crate_dir: &Path, manifest: &Manifest, ignore_key_order: bool) -> Re
         bail!(
             "no built library in {} (run `rust-anything build {}` first)",
             dir.display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     let driver = driver(crate_dir)?;
     let (dir, name) = package(crate_dir, manifest);
     let out = crate::harness::fresh_result(crate_dir, "diff")?;
-    let sources = source_files(crate_dir, manifest)?;
+    let sources = source_files(crate_dir, manifest, "diff-sources")?;
     let mut cmd = Command::new(python());
     cmd.arg(&driver)
         .arg("diff")
@@ -203,6 +208,7 @@ pub fn diff(crate_dir: &Path, manifest: &Manifest, ignore_key_order: bool) -> Re
         .arg(name)
         .arg(if ignore_key_order { "sort" } else { "keep" })
         .arg(&sources.0)
+        .arg(crate::harness::error_text(crate_dir))
         .env("PYTHONHASHSEED", "0")
         // Recording must not leave `__pycache__` folders in the source tree.
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -226,7 +232,7 @@ pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<B
         bail!(
             "no built library in {} (run `rust-anything build {}` first)",
             dir.display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     let driver = driver(crate_dir)?;
@@ -642,7 +648,139 @@ def post_state(args, kwargs, before, buffer):
     return fx, {"args_after": after, "kwargs_after": kw}
 
 
+def code_lines(path):
+    """The lines of `path` that hold code, from its code objects (`co_lines`) rather than its text,
+    so blank lines and comments do not count. A docstring is left out too: a module's or a class's
+    compiles to an assignment to `__doc__`, which runs on import, but it is text, not code (a line
+    where another statement starts is kept). The `__annotate__` functions Python 3.14
+    compiles for annotations are left out: they run only when something reads the annotations, so
+    a bare class annotation or a parameter line of a signature would otherwise never be reached."""
+    import ast
+    import types
+
+    try:
+        with open(path, "rb") as f:
+            source = f.read()
+        code = compile(source, path, "exec", dont_inherit=True)
+        tree = ast.parse(source, path)
+    except (OSError, SyntaxError, ValueError):
+        return None
+    docs = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (
+            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            docs.add(body[0])
+    starts = {n.lineno for n in ast.walk(tree) if isinstance(n, ast.stmt) and n not in docs}
+    doc_lines = {n for d in docs for n in range(d.lineno, d.end_lineno + 1)} - starts
+    lines, todo = set(), [code]
+    while todo:
+        c = todo.pop()
+        if c.co_name == "__annotate__":
+            continue
+        if hasattr(c, "co_lines"):
+            lines.update(n for _, _, n in c.co_lines() if n is not None and n > 0)
+        else:  # before 3.10
+            import dis
+
+            lines.update(n for _, n in dis.findlinestarts(c) if n is not None and n > 0)
+        todo.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+    return lines - doc_lines
+
+
+def coverage_start():
+    """Notes the lines the cases run in the unit's files (`RUST_ANYTHING_COVERAGE_FILES`), with
+    the standard library only: `sys.monitoring` from 3.12, `sys.settrace` before. Each line is
+    noted once (on 3.12+ its event is then turned off, so a long recording does not slow down).
+    Returns a function that writes the report to `RUST_ANYTHING_COVERAGE` when a line was reached
+    since the last write: `record` calls it after each case, so a driver killed on a case that
+    timed out keeps what the cases before it reached. Under `--sandbox` that folder is read-only,
+    as it is for Node's V8 coverage, and no report is written."""
+    out_dir = os.environ.get("RUST_ANYTHING_COVERAGE")
+    files_path = os.environ.get("RUST_ANYTHING_COVERAGE_FILES")
+    if not out_dir or not files_path:
+        return None
+    import atexit
+
+    files = {os.path.realpath(f) for f in json.load(open(files_path, encoding="utf-8"))}
+    hit = {f: set() for f in files}
+    names = {}
+
+    def watched(filename):
+        if filename not in names:
+            real = os.path.realpath(filename) if filename and filename[0] != "<" else None
+            names[filename] = real if real in files else None
+        return names[filename]
+
+    monitoring = getattr(sys, "monitoring", None)
+    if monitoring is not None:
+        free = [t for t in range(6) if monitoring.get_tool(t) is None]
+        if not free:
+            return None
+        tool = monitoring.COVERAGE_ID if monitoring.COVERAGE_ID in free else free[0]
+        monitoring.use_tool_id(tool, "rust-anything")
+
+        def line(code, number):
+            f = watched(code.co_filename)
+            if f is not None:
+                hit[f].add(number)
+            return monitoring.DISABLE
+
+        monitoring.register_callback(tool, monitoring.events.LINE, line)
+        monitoring.set_events(tool, monitoring.events.LINE)
+    else:
+        import threading
+
+        def calls(frame, event, arg):
+            f = watched(frame.f_code.co_filename)
+            if f is None:
+                return None
+
+            def lines(frame, event, arg):
+                if event == "line":
+                    hit[f].add(frame.f_lineno)
+                return lines
+
+            return lines
+
+        sys.settrace(calls)
+        threading.settrace(calls)
+
+    known = {}
+    saved = [-1]
+
+    def save():
+        count = sum(len(h) for h in hit.values())
+        if count == saved[0]:
+            return
+        report = {}
+        for f in sorted(files):
+            if f not in known:
+                known[f] = code_lines(f)
+            lines = known[f]
+            if lines is not None:
+                report[f] = {"lines": sorted(lines), "reached": sorted(hit[f] & lines)}
+        path = os.path.join(out_dir, "python-%d.json" % os.getpid())
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as out:
+                json.dump(report, out)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            return
+        saved[0] = count
+
+    atexit.register(save)
+    return save
+
+
 def record(inputs_path, out_path):
+    save_coverage = coverage_start()
     cases = json.load(open(inputs_path, encoding="utf-8"))
     modules = {}
     progress = os.environ.get("RUST_ANYTHING_PROGRESS")
@@ -667,6 +805,8 @@ def record(inputs_path, out_path):
                 line.update(fx)
             out.write(json.dumps(line, ensure_ascii=False) + "\n")
             out.flush()
+            if save_coverage:
+                save_coverage()
 
 
 def native(package_dir, name):
@@ -678,14 +818,17 @@ def error_type(text):
     return text.split(":", 1)[0]
 
 
-def same(expected, actual, sort):
-    """Exception types are part of a Python contract and must match. The one allowance: the
-    bindings refusing an argument of the wrong type (PyO3 raises `TypeError: argument 'x': ...`)
-    agrees with any error of the original, which was handed the same wrong value."""
+def same(expected, actual, sort, messages=False):
+    """Exception types are part of a Python contract and must match, and with `record --messages`
+    the whole `Type: message` text. The one allowance: the bindings refusing an argument of the
+    wrong type (PyO3 raises `TypeError: argument 'x': ...`) agrees with any error of the
+    original, which was handed the same wrong value."""
     if "error" in expected or "error" in actual:
         if not ("error" in expected and "error" in actual):
             return False
-        if error_type(actual["error"]) == error_type(expected["error"]):
+        if messages and actual["error"] == expected["error"]:
+            return True
+        if not messages and error_type(actual["error"]) == error_type(expected["error"]):
             return True
         return actual["error"].startswith("TypeError: argument '")
     return canon(expected.get("ok"), sort) == canon(actual.get("ok"), sort)
@@ -699,7 +842,7 @@ def same_effects(expected, actual, sort):
     return expected.get("stdout", "") == actual.get("stdout", "")
 
 
-def diff(cases_path, out_path, package_dir, name, key_order, sources_path=None):
+def diff(cases_path, out_path, package_dir, name, key_order, sources_path=None, error_text="classes"):
     mod = native(package_dir, name)
     # The original's packages stay importable, as they are in the app: a port raises the
     # original's own exception classes by importing them (`Err("pkg.errors.Bad: ...")`).
@@ -709,6 +852,7 @@ def diff(cases_path, out_path, package_dir, name, key_order, sources_path=None):
         if directory not in sys.path:
             sys.path.insert(0, directory)
     sort = key_order == "sort"
+    messages = error_text == "messages"
     summary = {"total": 0, "passed": 0, "failed": 0, "missing": [], "mismatches": [], "legacy_cases": 0}
     for index, line in enumerate(open(cases_path, encoding="utf-8")):
         if not line.strip():
@@ -726,13 +870,13 @@ def diff(cases_path, out_path, package_dir, name, key_order, sources_path=None):
         got = run_case(mod, c, binding_name)
         if c.get("class"):
             want, have = c["results"], got["results"]
-            ok = len(want) == len(have) and all(same(w, h, sort) for w, h in zip(want, have))
+            ok = len(want) == len(have) and all(same(w, h, sort, messages) for w, h in zip(want, have))
             expected, actual = want, have
         else:
             expected = {"error": c["error"]} if "error" in c else {"ok": c.get("ok")}
             fx = got.pop("fx", {})
             now = got.pop("now", {})
-            ok = same(expected, got, sort)
+            ok = same(expected, got, sort, messages)
             actual = got
             if c.get("post"):
                 wanted = {k: c[k] for k in ("args_after", "kwargs_after", "stdout") if k in c}
@@ -855,6 +999,7 @@ mod tests {
             allocator: Default::default(),
             float_tolerance: None,
             ignore_key_order: false,
+            messages: false,
             end_state: None,
         }
     }
@@ -917,6 +1062,10 @@ out["same_value_same_encoding"] = m.enc(decimal.Decimal("1.10")) == m.enc(decima
 out["wrong_type_rejected"] = not m.same({"error": "ValueError: x"}, {"error": "TypeError: whatever"}, False)
 out["same_type_accepted"] = m.same({"error": "ValueError: x"}, {"error": "ValueError: y"}, False)
 out["argument_refusal_accepted"] = m.same({"error": "ValueError: x"}, {"error": "TypeError: argument 's': bad"}, False)
+out["other_message_rejected_with_messages"] = not m.same({"error": "ValueError: x"}, {"error": "ValueError: y"}, False, True)
+out["same_message_accepted_with_messages"] = m.same({"error": "ValueError: x"}, {"error": "ValueError: x"}, False, True)
+out["other_type_rejected_with_messages"] = not m.same({"error": "ValueError: x"}, {"error": "KeyError: x"}, False, True)
+out["argument_refusal_accepted_with_messages"] = m.same({"error": "ValueError: x"}, {"error": "TypeError: argument 's': bad"}, False, True)
 surr = b"a\xe9\xf0\x9f\x98\x80".decode("utf-8", "surrogateescape")
 encoded = m.enc(surr)
 out["surrogate_encoded_as_utf16"] = encoded == {"$utf16": [97, 56553, 55357, 56832]}

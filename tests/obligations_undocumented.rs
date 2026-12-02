@@ -265,6 +265,7 @@ fn the_real_lift_and_app_lift_refuse_for_it_by_its_exact_id() {
             repo: &repo,
             library: false,
             check: true,
+            commands: &[],
         })
         .unwrap();
         let replay = door.replay.expect("the front door was built and replayed");

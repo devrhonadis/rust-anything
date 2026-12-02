@@ -49,8 +49,8 @@ Ruby.
 `gate` replayed only `cases.jsonl`, so a port that approximated or memorised the recording passed
 (the audit's remaining structural weakness). `gate` now also runs `held-out` inputs: fresh ones
 from a clock seed and recorded arguments with one change. Keep that check in the verdict when
-changing `gate`, and never make it quiet: off (`--held-out-cases 0`), skipped (`fuzz` is only
-tested for TS/JS napi ports) and "nothing new to try" are printed as such, and inputs that were
+changing `gate`, and never make it quiet: off (`--held-out-cases 0`), skipped (a language's ports
+that `fuzz` has not been run end to end against) and "nothing new to try" are printed as such, and inputs that were
 generated but not one recorded fail. A zero-case diff reads as a pass. The check puts its cases
 into `cases.jsonl` and puts the recording back, so `fuzz` and `held-out` take a per-crate lock
 (`.rust-anything/recording.lock`). `record`, `diff`, `bench`, `gate`, `report`, `enable` and `go`
@@ -679,6 +679,15 @@ command needs between 1.5 and 2 MB of stack, and Windows gives the main thread 1
 `cargo run` and every CLI test crashed with `thread 'main' has overflowed its stack` before parsing
 its arguments, while the release build and Linux (8 MB) were fine. `main` runs `run` on a thread
 with an 8 MB stack, and the Windows CI job runs a few CLI tests to keep it that way.
+
+**A suggested command broke when pasted.** `bridge` printed `rust-anything record <crate>` with
+the crate folder as `display()` shows it, so a folder with a space (`C:\Users\First Last\...`)
+split into two arguments. A path in a command that a message tells the user to run goes through
+`app::cli_path` (POSIX quoting in Unix shells and Git Bash, PowerShell quoting on native
+Windows); the descriptive mention of the same path stays as it is. An otherwise plain Windows
+path containing an internal backtick or typographic double quote keeps its bare spelling in hints
+that previously printed it that way. Paste those hints in cmd, or single-quote the path in
+PowerShell. A path ending in a backtick uses PowerShell's single-quoted form.
 
 **Two sessions edited one checkout.** When another agent is working in the repository, work in
 a separate worktree and bring the change over when its files do not overlap.

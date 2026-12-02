@@ -155,12 +155,26 @@ fn python() -> Command {
     cmd
 }
 
+/// The driver runs each case in a forked child, so a case that crashes the original does not end
+/// the run. Windows has no `fork`: say so before compiling anything, instead of failing in the
+/// driver with `os.fork` missing.
+fn forking(windows: bool) -> Result<()> {
+    if windows {
+        bail!(
+            "recording and diffing a C unit needs Linux or macOS (WSL on Windows): the C driver \
+             runs each case in a forked process, and Windows has no fork"
+        );
+    }
+    Ok(())
+}
+
 pub fn record(
     crate_dir: &Path,
     manifest: &Manifest,
     cases: &[Value],
     sandbox: Option<&Path>,
 ) -> Result<PathBuf> {
+    forking(cfg!(windows))?;
     let original = build_original(crate_dir, manifest)?;
     let (driver, sigs) = driver(crate_dir, manifest)?;
     let out = crate_dir.join(CASES);
@@ -230,7 +244,7 @@ pub fn built_library(crate_dir: &Path, manifest: &Manifest) -> Result<PathBuf> {
         format!(
             "no built library in {} (run `rust-anything build {}` first)",
             release.display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         )
     })
 }
@@ -244,6 +258,7 @@ pub fn diff(crate_dir: &Path, manifest: &Manifest) -> Result<DiffOutcome> {
         );
     }
     let rust = built_library(crate_dir, manifest)?;
+    forking(cfg!(windows))?;
     let (driver, sigs) = driver(crate_dir, manifest)?;
     let out = crate::harness::fresh_result(crate_dir, "diff")?;
     run(
@@ -972,6 +987,14 @@ if __name__ == "__main__":
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c_units_record_only_where_the_driver_can_fork() {
+        let refused = forking(true).unwrap_err().to_string();
+        assert!(refused.contains("Windows has no fork"), "{refused}");
+        assert!(refused.contains("WSL"), "{refused}");
+        assert!(forking(false).is_ok());
+    }
 
     #[test]
     fn c_literal_escapes_quotes_question_marks_and_non_ascii_bytes() {

@@ -6,7 +6,8 @@ internet was not executed. So the targets are standard-library modules shipped w
 installed toolchains, and for Java and C, where no suitable library source was on disk, the JDK
 and glibc themselves serve as the oracle behind a thin facade. For PHP the code is PEAR's
 `XML_Util`, which Homebrew's PHP installs, behind a facade of top-level functions (the PHP bridge
-takes top-level functions only). For C# the code is Google.Protobuf's C# runtime (protobuf
+takes top-level functions and, since #1046, public static methods of final all-static classes). For C#
+the code is Google.Protobuf's C# runtime (protobuf
 v29.0), whose sources a Bazel build had already fetched into this machine's Bazel cache; no
 facade, the library's own public static methods.
 

@@ -1299,6 +1299,7 @@ fn check_language(lang: &Lang) {
         repo: &repo,
         library: false,
         check: true,
+        commands: &[],
     })
     .unwrap();
     assert!(

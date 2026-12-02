@@ -131,6 +131,18 @@ fn bridge_crate(entry: &DirEntry) -> bool {
         && entry.path().join(crate::bridge::MANIFEST).is_file()
 }
 
+/// The repository's `rust/` folder once rust-anything works in it (a recording in `app-cases/`
+/// or a front door in `app/`): everything a port writes lives there, and none of it is the
+/// original's source. A project's own `rust/` folder without that state is walked as usual.
+fn port_folder(entry: &DirEntry) -> bool {
+    entry.depth() == 1
+        && entry.file_name() == "rust"
+        && entry.file_type().is_some_and(|t| t.is_dir())
+        && ["app-cases", "app"]
+            .iter()
+            .any(|d| entry.path().join(d).join(crate::app::CONFIG_FILE).is_file())
+}
+
 /// A walk of `root` that keeps an entry when `keep` says so and git would not ignore it.
 pub fn filtered<F>(root: &Path, keep: F) -> WalkBuilder
 where
@@ -140,7 +152,10 @@ where
     walk.parents(false);
     let outer = Outer::new(root).map(Arc::new);
     walk.filter_entry(move |e| {
-        keep(e) && !bridge_crate(e) && !outer.as_ref().is_some_and(|o| o.ignores(e))
+        keep(e)
+            && !bridge_crate(e)
+            && !port_folder(e)
+            && !outer.as_ref().is_some_and(|o| o.ignores(e))
     });
     walk
 }

@@ -518,7 +518,143 @@ fn pyo3_lone_surrogates_round_trip_through_utf16_marker() {
              assert m.tagged({'$utf16': [97]}) == 'a'\n\
              for bad in ([70000], [-1], [True], [70000, 'x']):\n\
              \x20   got = m.tagged({'$utf16': bad})\n\
-             \x20   assert got == {'$utf16': bad}, (bad, got)\n",
+             \x20   assert got == {'$utf16': bad}, (bad, got)\n\
+             assert m.tagged({'$tuple': [1, 'a']}) == (1, 'a')\n\
+             for same in ({'k': (1, [2, (3, 'x')]), 'n': None}, {1: 'a', 'b': (2,)}, {'one': ({'s'},)},\n\
+             \x20            [{'x'}, b'ab', 2 ** 70, -1.5, True], [(i, str(i)) for i in range(3000)]):\n\
+             \x20   got = m.tagged(same)\n\
+             \x20   assert got == same and repr(got) == repr(same), (same, got)\n",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pyo3_lone_surrogate_in_a_string_parameter_is_refused_by_name() {
+    let Some(python) = common::python() else {
+        return;
+    };
+    let root = project(
+        "pyo3-utf16-typed",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"scorekit\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "scorekit/__init__.py",
+                "def score(a: str, b: str) -> int:\n\
+                 \x20   return len(a) + len(b)\n\n\n\
+                 def total(words: list[str]) -> int:\n\
+                 \x20   return len(words)\n\n\n\
+                 def size(counts: dict[str, int]) -> int:\n\
+                 \x20   return len(counts)\n",
+            ),
+        ],
+    );
+    let dir = root.join("port");
+    bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "scorekit/",
+        kind: Some(Kind::Pyo3),
+        out: Some(dir.clone()),
+        name: None,
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+
+    let inputs = root.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"fn\": \"score\", \"args\": [\"ab\", \"c\"]}\n\
+         {\"fn\": \"score\", \"args\": [{\"$utf16\": [97, 56553]}, \"c\"]}\n\
+         {\"fn\": \"total\", \"args\": [[\"x\", {\"$utf16\": [55296]}]]}\n\
+         {\"fn\": \"size\", \"args\": [{\"$dict\": [[{\"$utf16\": [56553]}, 1]]}]}\n",
+    )
+    .unwrap();
+    let recorded = harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 0,
+        inputs: Some(&inputs),
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    assert_eq!(recorded.cases, 4, "{recorded:?}");
+
+    let port_path = dir.join("src/port.rs");
+    let mut port = std::fs::read_to_string(&port_path).unwrap();
+    for (name, body) in [
+        (
+            "score",
+            "Ok((a.chars().count() + b.chars().count()) as i64)",
+        ),
+        ("total", "Ok(words.len() as i64)"),
+        ("size", "Ok(counts.len() as i64)"),
+    ] {
+        let start = port.find(&format!("pub fn {name}(")).unwrap();
+        let open = start + port[start..].find('{').unwrap();
+        let close = open + port[open..].find("\n}").unwrap();
+        port = format!("{}{{\n    {body}{}", &port[..open], &port[close..]);
+    }
+    assert!(port.contains("counts: serde_json::Value"), "{port}");
+    let port = port.replacen(
+        "counts: serde_json::Value",
+        "counts: std::collections::HashMap<String, i64>",
+        1,
+    );
+    std::fs::write(&port_path, port).unwrap();
+    bridge::refresh(&dir).unwrap();
+
+    harness::build(&dir).unwrap();
+    let outcome = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        node_args: &[],
+        float_tolerance: None,
+    })
+    .unwrap();
+    assert_eq!((outcome.passed, outcome.failed), (1, 3), "{outcome:#?}");
+    let shown = serde_json::to_string(&outcome.mismatches).unwrap();
+    for name in ["'a'", "'words'", "'counts'"] {
+        assert!(
+            shown.contains(&format!(
+                "argument {name}: str holds a lone surrogate, which a Rust String cannot hold"
+            )),
+            "{shown}"
+        );
+    }
+
+    let check = Command::new(python)
+        .env("PYTHONPATH", dir.join("python"))
+        .args([
+            "-c",
+            "import scorekit_rs as m\n\
+             odd = b'hi-\\xe9'.decode('utf-8', 'surrogateescape')\n\
+             assert m.score('ab', 'c') == 3\n\
+             for call, name in ((lambda: m.score('x', odd), 'b'), (lambda: m.total(['x', odd]), 'words'), (lambda: m.size({odd: 1}), 'counts')):\n\
+             \x20   try:\n\
+             \x20       call()\n\
+             \x20   except TypeError as e:\n\
+             \x20       want = f\"argument '{name}': str holds a lone surrogate, which a Rust String cannot hold\"\n\
+             \x20       assert str(e).startswith(want), str(e)\n\
+             \x20   else:\n\
+             \x20       raise AssertionError(name)\n",
         ])
         .output()
         .unwrap();
@@ -715,6 +851,105 @@ fn pyo3_float_param_with_integer_default_builds_and_matches() {
         "scale",
         "Ok(x * factor)",
     );
+}
+
+#[test]
+fn pyo3_explicit_none_for_a_non_none_default_reaches_the_port_as_null() {
+    if common::python().is_none() {
+        return;
+    }
+    let root = project(
+        "pyo3-explicit-none",
+        &[(
+            "sky.py",
+            "import math\nLAT = 44.0\n\n\n\
+             def to_az_el(dec: float, ha: float, lat=LAT) -> float:\n\
+             \x20   p = math.radians(lat)\n\
+             \x20   return math.sin(p) * dec + ha\n",
+        )],
+    );
+    let dir = root.join("port");
+    bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "sky.py",
+        kind: Some(Kind::Pyo3),
+        out: Some(dir.clone()),
+        name: None,
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 30,
+        inputs: None,
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    let cases = std::fs::read_to_string(dir.join("cases.jsonl")).unwrap();
+    assert!(
+        cases.contains(r#"null], "error": "TypeError: must be real number, not NoneType""#),
+        "no `to_az_el(dec, ha, None)` case:\n{cases}"
+    );
+    let omitted = cases.lines().any(|line| {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        let args = case["args"].as_array().unwrap();
+        case.get("ok").is_some()
+            && (args.len() == 2 || args[2] == serde_json::json!({"$undefined": true}))
+    });
+    assert!(omitted, "no `to_az_el(dec, ha)` case:\n{cases}");
+
+    let port_path = dir.join("src/port.rs");
+    let port = std::fs::read_to_string(&port_path).unwrap();
+    let start = port
+        .find("pub fn to_az_el(dec: f64, ha: f64, lat: Option<serde_json::Value>)")
+        .unwrap_or_else(|| panic!("{port}"));
+    let open = start + port[start..].find('{').unwrap();
+    let close = open + port[open..].find("\n}").unwrap();
+    let body = "use serde_json::Value;\n    \
+        let lat = match lat {\n        \
+            None => 44.0,\n        \
+            Some(Value::Bool(b)) => f64::from(u8::from(b)),\n        \
+            Some(Value::Number(n)) => n.as_f64().unwrap_or_default(),\n        \
+            Some(other) => {\n            \
+                let kind = match other {\n                \
+                    Value::Null => \"NoneType\",\n                \
+                    Value::String(_) => \"str\",\n                \
+                    Value::Array(_) => \"list\",\n                \
+                    _ => \"dict\",\n            \
+                };\n            \
+                return Err(format!(\"TypeError: must be real number, not {kind}\"));\n        \
+            }\n    \
+        };\n    \
+        Ok(lat.to_radians().sin() * dec + ha)";
+    std::fs::write(
+        &port_path,
+        format!("{}{{\n    {body}{}", &port[..open], &port[close..]),
+    )
+    .unwrap();
+    harness::build(&dir).unwrap();
+    let outcome = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        node_args: &[],
+        float_tolerance: None,
+    })
+    .unwrap();
+    assert_eq!(
+        (outcome.failed, outcome.passed),
+        (0, outcome.total),
+        "{:#?}",
+        outcome.mismatches
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// A freshly bridged crate is all `unimplemented!` stubs: replaying it must pass no case, even
@@ -1524,6 +1759,73 @@ print(ShoutBatch(items).run() == [shout(t) for t in items])
 }
 
 #[test]
+fn a_bridged_pyo3_crate_passes_clippy() {
+    // `gate` runs `cargo clippy --all-targets -- -D warnings` on the crate, generated code included.
+    if common::python().is_none() || !common::have("cargo") {
+        return;
+    }
+    let root = project(
+        "pyo3-clippy",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"lint\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "lint/__init__.py",
+                "def same(data: dict) -> dict:\n    return data\n\n\n\
+                 def greet(name: str, note: str | None = None) -> str:\n    return name\n",
+            ),
+        ],
+    );
+    let dir = root.join("port");
+    bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "lint/",
+        kind: Some(Kind::Pyo3),
+        out: Some(dir.clone()),
+        name: Some("lint-pyo3-rs".to_string()),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    let port = std::fs::read_to_string(dir.join("src/port.rs"))
+        .unwrap()
+        .replacen(
+            "unimplemented!(\"port `same` from lint/__init__.py\")",
+            "Ok(data)",
+            1,
+        )
+        .replacen(
+            "unimplemented!(\"port `greet` from lint/__init__.py\")",
+            "Ok(note.unwrap_or(name))",
+            1,
+        );
+    assert!(port.contains("Ok(note.unwrap_or(name))"), "{port}");
+    std::fs::write(dir.join("src/port.rs"), &port).unwrap();
+    let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+    assert!(lib.contains("pub fn optional_note("), "{lib}");
+    assert!(
+        dir.join("src/pyconv.rs").exists(),
+        "a JSON-valued unit uses pyconv"
+    );
+    let output = Command::new("cargo")
+        .args(["clippy", "--all-targets", "--", "-D", "warnings"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn python_errors_raise_the_originals_own_classes() {
     let Some(python) = common::python() else {
         return;
@@ -1538,13 +1840,25 @@ fn python_errors_raise_the_originals_own_classes() {
             (
                 "guard/errors.py",
                 "class GuardError(Exception):\n    \"\"\"The package's own error.\"\"\"\n\n\n\
-                 class q\u{301}Error(Exception):\n    \"\"\"A name Python allows: a combining mark after q.\"\"\"\n",
+                 class q\u{301}Error(Exception):\n    \"\"\"A name Python allows: a combining mark after q.\"\"\"\n\n\n\
+                 class FieldError(Exception):\n    def __init__(self, field, reason):\n        \
+                 super().__init__(field, reason)\n        self.field = field\n        self.reason = reason\n\n    \
+                 def __str__(self):\n        return f\"{self.field}: {self.reason}\"\n\n\n\
+                 class EmptyError(Exception):\n    def __init__(self):\n        super().__init__(\"nothing given\")\n\n\n\
+                 class DroppedError(Exception):\n    def __new__(cls, *args):\n        return super().__new__(cls)\n\n    \
+                 def __init__(self):\n        super().__init__(\"dropped\")\n\n\n\
+                 class FrozenError(Exception):\n    def __init__(self):\n        super().__init__(\"fixed\")\n\n    \
+                 def __setattr__(self, name, value):\n        raise AttributeError(\"read-only\")\n\n\n\
+                 SAVED = ValueError(\"keep\")\n\n\n\
+                 class RedirectError(Exception):\n    def __new__(cls, *args):\n        return SAVED\n",
             ),
             (
                 "guard/__init__.py",
-                "from guard.errors import GuardError\n\n\n\
+                "from guard.errors import EmptyError, FieldError, GuardError\n\n\n\
                  def check(text: str) -> str:\n    if not text:\n        raise GuardError(\"blank\")\n    return text\n\n\n\
-                 def need(text: str) -> str:\n    if not text:\n        raise FileNotFoundError(\"nothing to open\")\n    return text\n",
+                 def need(text: str) -> str:\n    if not text:\n        raise FileNotFoundError(\"nothing to open\")\n    return text\n\n\n\
+                 def name_of(text: str) -> str:\n    if not text:\n        raise EmptyError()\n    \
+                 if len(text) > 3:\n        raise FieldError(\"name\", \"too long\")\n    return text\n",
             ),
         ],
     );
@@ -1567,7 +1881,8 @@ fn python_errors_raise_the_originals_own_classes() {
     std::fs::write(
         &inputs,
         "{\"fn\": \"check\", \"args\": [\"\"]}\n{\"fn\": \"check\", \"args\": [\"ok\"]}\n\
-         {\"fn\": \"need\", \"args\": [\"\"]}\n",
+         {\"fn\": \"need\", \"args\": [\"\"]}\n{\"fn\": \"name_of\", \"args\": [\"\"]}\n\
+         {\"fn\": \"name_of\", \"args\": [\"long name\"]}\n{\"fn\": \"name_of\", \"args\": [\"ok\"]}\n",
     )
     .unwrap();
     harness::record(&RecordOptions {
@@ -1597,7 +1912,16 @@ fn python_errors_raise_the_originals_own_classes() {
              \"sentence\" => Err(\"Could not open it: no such file\".into()),\n        \
              \"combining\" => Err(\"guard.errors.q\u{301}Error: marked\".into()),\n        \
              \"needs-more\" => Err(\"json.decoder.JSONDecodeError: takes a document and a position\".into()),\n        \
+             \"args-dropped\" => Err(\"guard.errors.DroppedError: dropped\".into()),\n        \
+             \"frozen\" => Err(\"guard.errors.FrozenError: fixed\".into()),\n        \
+             \"redirect\" => Err(\"guard.errors.RedirectError: moved\".into()),\n        \
              _ => Ok(text),\n    }",
+            1,
+        )
+        .replacen(
+            "unimplemented!(\"port `name_of` from guard/__init__.py\")",
+            "if text.is_empty() {\n        return Err(\"guard.errors.EmptyError: nothing given\".into());\n    }\n    \
+             if text.chars().count() > 3 {\n        return Err(\"guard.errors.FieldError: name: too long\".into());\n    }\n    Ok(text)",
             1,
         );
     assert!(port.contains("guard.errors.GuardError"), "{port}");
@@ -1617,21 +1941,51 @@ fn python_errors_raise_the_originals_own_classes() {
         "{:#?}",
         outcome.mismatches
     );
-    // Names that are not an exception class keep today's ValueError with the whole message.
+    // A class whose constructor wants more than the message (or nothing) is raised as itself,
+    // printing the message, and `except` on it catches it. Names that are not an exception class
+    // keep today's ValueError with the whole message.
     let script = r#"
 import sys
 sys.path[:0] = [sys.argv[1] + "/python", sys.argv[2]]
-from guard_pyo3_rs import check, need
-from guard.errors import GuardError
+from guard_pyo3_rs import check, name_of, need
+from guard.errors import FieldError, GuardError
 out = []
+try:
+    name_of("long name")
+except FieldError as e:
+    out.append(f"caught {type(e).__name__}: {e}")
 for f, arg in [(check, ""), (need, ""), (need, "not-a-class"), (need, "not-an-error"),
                (need, "no-module"), (need, "sentence"), (need, "needs-more"),
-               (need, "combining")]:
+               (need, "combining"), (name_of, ""), (name_of, "long name"),
+               (need, "args-dropped"), (need, "frozen"), (need, "redirect")]:
     try:
         f(arg)
     except Exception as e:
         name = type(e).__name__.encode("ascii", "backslashreplace").decode()
         out.append(f"{type(e).__module__}.{name}: {e}")
+import pickle
+raised = []
+for _ in range(2):
+    try:
+        name_of("long name")
+    except FieldError as e:
+        raised.append(e)
+first, second = raised
+out.append(f"one class for every raise: {type(first) is type(second)}")
+out.append(f"no stray module: {'_rebuild' not in sys.modules}")
+out.append(f"still a FieldError: {isinstance(first, FieldError)}")
+first.attempt = 3
+loaded = pickle.loads(pickle.dumps(first))
+out.append(f"pickled: {type(loaded) is type(first)} {isinstance(loaded, FieldError)} {loaded} {loaded.args == first.args} {loaded.attempt}")
+import copy, os, subprocess
+out.append(f"copied: {copy.copy(first)} {copy.deepcopy(first).attempt}")
+fresh = subprocess.run(
+    [sys.executable, "-c", "import pickle, sys; e = pickle.loads(sys.stdin.buffer.read()); print(type(e).__name__, e)"],
+    input=pickle.dumps(first), capture_output=True, env={**os.environ, "PYTHONPATH": os.pathsep.join([sys.argv[1] + "/python", sys.argv[2]])},
+)
+out.append(f"fresh process: {fresh.stdout.decode().strip()} {fresh.stderr.decode().strip()}")
+from guard.errors import SAVED
+out.append(f"saved: {SAVED}")
 print("\n".join(out))
 "#;
     let output = Command::new(python)
@@ -1645,14 +1999,27 @@ print("\n".join(out))
         String::from_utf8_lossy(&output.stdout)
             .replace("\r\n", "\n")
             .trim(),
-        "guard.errors.GuardError: blank\n\
+        "caught FieldError: name: too long\n\
+         guard.errors.GuardError: blank\n\
          builtins.FileNotFoundError: nothing to open\n\
          builtins.ValueError: os.path: a module\n\
          builtins.ValueError: builtins.int: a class, not an exception\n\
          builtins.ValueError: no_such_module.Error: gone\n\
          builtins.ValueError: Could not open it: no such file\n\
-         builtins.ValueError: json.decoder.JSONDecodeError: takes a document and a position\n\
-         guard.errors.q\\u0301Error: marked",
+         json.decoder.JSONDecodeError: takes a document and a position\n\
+         guard.errors.q\\u0301Error: marked\n\
+         guard.errors.EmptyError: nothing given\n\
+         guard.errors.FieldError: name: too long\n\
+         guard.errors.DroppedError: dropped\n\
+         guard.errors.FrozenError: fixed\n\
+         builtins.ValueError: guard.errors.RedirectError: moved\n\
+         one class for every raise: True\n\
+         no stray module: True\n\
+         still a FieldError: True\n\
+         pickled: True True name: too long True 3\n\
+         copied: name: too long 3\n\
+         fresh process: FieldError name: too long \n\
+         saved: keep",
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );

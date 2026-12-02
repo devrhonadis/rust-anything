@@ -55,6 +55,9 @@ pub struct Dependency {
     /// `good`, `partial`, `none`, or `unknown` when no table knows it.
     pub fit: &'static str,
     pub note: &'static str,
+    /// Test, build or lint tooling: with no unit importing it, the port asks nothing about it.
+    #[serde(skip)]
+    pub tooling: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -386,8 +389,8 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
     let declared = declared(root, lang);
     let imported: BTreeSet<&String> = report.units.iter().flat_map(|u| &u.external_deps).collect();
     let key = |name: &str| match crate_for(lang, name) {
-        Some(m) => (Some(m.row), String::new()),
-        None => (None, name.to_string()),
+        Some(m) if !m.tooling => (Some(m.row), String::new()),
+        _ => (None, name.to_string()),
     };
     let mut joined: BTreeMap<(Option<usize>, String), Dependency> = BTreeMap::new();
     for name in imported.into_iter().chain(&declared) {
@@ -400,6 +403,7 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
             crates: found.map(|m| m.crates),
             fit: fit_label(found.map(|m| m.fit)),
             note: found.map_or("", |m| m.note),
+            tooling: found.is_some_and(|m| m.tooling),
         });
         if !dep.names.contains(name) {
             dep.names.push(name.clone());
@@ -556,7 +560,10 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
             "Research the blocker first; then port it with the piece that uses it".into(),
         );
     }
-    for dep in &dependencies {
+    for dep in dependencies
+        .iter()
+        .filter(|d| !(d.tooling && d.used_by == 0))
+    {
         let users = match dep.used_by {
             0 => "declared, no unit imports it".to_string(),
             1 => "used by 1 unit".to_string(),

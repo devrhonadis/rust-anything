@@ -53,7 +53,7 @@ fn unbuilt_ts_napi_crate_reports_run_build_first() {
     let expected = format!(
         "no built library in {} (run `rust-anything build {}` first)",
         dir.display(),
-        dir.display()
+        rust_anything::app::cli_path(&dir)
     );
 
     let diff_err = harness::diff(&DiffOptions {
@@ -84,6 +84,7 @@ fn unbuilt_ts_napi_crate_reports_run_build_first() {
         resolve_from: None,
         node_args: &[],
         sandbox: false,
+        generator: None,
     })
     .unwrap_err();
     assert_eq!(fuzz_err.to_string(), expected);
@@ -99,7 +100,7 @@ fn unbuilt_ts_wasm_crate_reports_run_build_first() {
     let expected = format!(
         "no built library in {} (run `rust-anything build {}` first)",
         dir.join("pkg").display(),
-        dir.display()
+        rust_anything::app::cli_path(&dir)
     );
 
     let diff_err = harness::diff(&DiffOptions {
@@ -139,7 +140,7 @@ fn unbuilt_python_crate_reports_run_build_first() {
     let expected = format!(
         "no built library in {} (run `rust-anything build {}` first)",
         dir.join("python").join("test_rs").display(),
-        dir.display()
+        rust_anything::app::cli_path(&dir)
     );
 
     let diff_err = harness::diff(&DiffOptions {
@@ -188,7 +189,7 @@ fn unbuilt_go_crate_reports_run_build_first() {
     let expected = format!(
         "no built library in {} (run `rust-anything build {}` first)",
         dir.join("target/release").display(),
-        dir.display()
+        rust_anything::app::cli_path(&dir)
     );
 
     let diff_err = harness::diff(&DiffOptions {
@@ -523,6 +524,7 @@ fn a_fuzz_run_that_compared_nothing_is_not_reported_as_a_pass() {
             resolve_from: None,
             node_args: &[],
             sandbox: false,
+            generator: None,
         })
     };
     // Nothing is kept, so the same seed finds the same fresh cases, and they are all new.

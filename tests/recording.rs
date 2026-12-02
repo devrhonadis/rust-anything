@@ -5,6 +5,7 @@ mod common;
 
 use rust_anything::bridge::Manifest;
 use rust_anything::recording;
+use std::process::Command;
 
 #[test]
 fn a_changed_original_makes_the_recording_stale() {
@@ -408,6 +409,61 @@ fn record_reports_lines_of_the_original_no_case_reached() {
         "{printed}"
     );
     assert!(printed.contains("sign.ts: 3-4"), "{printed}");
+}
+
+#[test]
+fn record_reports_lines_of_a_python_original_no_case_reached() {
+    if !common::have("python3") {
+        return;
+    }
+    // Docstrings, the comment and the blank lines are not counted. The class annotation and the
+    // annotations in `_is_magic`'s signature run on import before Python 3.14 (so they count, and
+    // are reached); from 3.14 they run only when something reads the annotations, and are left out.
+    let deferred = Command::new("python3")
+        .args(["-c", "import sys; print(sys.version_info >= (3, 14))"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "True");
+    let (lines, reached) = if deferred { (7, 6) } else { (10, 9) };
+    let root = project(
+        "coverage-py",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"sign\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "sign.py",
+                "\"\"\"Signs.\"\"\"\n\n\nclass _Words:\n    \"\"\"Words no case holds.\"\"\"\n\n    magic: str\n\n\ndef _is_magic(\n    word: str,\n) -> bool:\n    return word == \"xyzzy-never-generated\"\n\n\ndef sign(n: int, word: str) -> str:\n    \"\"\"The sign of n.\"\"\"\n    # only a word no case holds takes the first branch\n\n    if _is_magic(word):\n        return \"magic\"\n    return \"negative\" if n < 0 else \"other\"\n",
+            ),
+        ],
+    );
+    let cli = env!("CARGO_BIN_EXE_rust-anything");
+    let crate_dir = root.join("port");
+    let run = |args: &[&std::ffi::OsStr]| {
+        let out = Command::new(cli).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    run(&[
+        "bridge".as_ref(),
+        root.as_os_str(),
+        "sign.py".as_ref(),
+        "--out".as_ref(),
+        crate_dir.as_os_str(),
+    ]);
+    let printed = run(&["record".as_ref(), crate_dir.as_os_str()]);
+    let coverage = recording::saved_coverage(&crate_dir);
+    std::fs::remove_dir_all(&root).unwrap();
+    let coverage = coverage.expect("record saves coverage");
+    assert_eq!(coverage["lines"], lines, "{coverage}");
+    assert_eq!(coverage["reached"], reached, "{coverage}");
+    assert_eq!(coverage["files"][0]["file"], "sign.py", "{coverage}");
+    assert_eq!(coverage["files"][0]["missed"], "21", "{coverage}");
+    assert!(
+        printed.contains(&format!("ran {reached} of the original's {lines} lines")),
+        "{printed}"
+    );
+    assert!(printed.contains("sign.py: 21"), "{printed}");
 }
 
 #[test]
@@ -1381,4 +1437,178 @@ fn a_float_tolerance_changed_after_recording_is_tampering() {
     manifest.save(&crate_dir).unwrap();
     assert!(verify().ok(), "{:?}", verify().problems);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn concurrent_python_from_tests_captures_isolate_each_runs_calls_and_leave_no_raw_file() {
+    let Some(py) = common::python() else {
+        return;
+    };
+    let root = project(
+        "concurrent-capture",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"twice\"\nversion = \"0.1.0\"\n",
+            ),
+            ("twice.py", "def twice(n: int) -> int:\n    return n * 2\n"),
+            (
+                "test_a.py",
+                "import pathlib, time\nfrom twice import twice\npathlib.Path('a.ready').write_text('1')\ndeadline = time.monotonic() + 5.0\nwhile not pathlib.Path('b.ready').exists() and time.monotonic() < deadline:\n    time.sleep(0.01)\ntwice(101)\ntime.sleep(0.05)\ntwice(102)\n",
+            ),
+            (
+                "test_b.py",
+                "import pathlib, time\nfrom twice import twice\npathlib.Path('b.ready').write_text('1')\ndeadline = time.monotonic() + 5.0\nwhile not pathlib.Path('a.ready').exists() and time.monotonic() < deadline:\n    time.sleep(0.01)\ntwice(201)\ntime.sleep(0.05)\ntwice(202)\n",
+            ),
+        ],
+    );
+    let crate_dir = root.join("port");
+    let bridged = common::cli()
+        .arg("bridge")
+        .arg(&root)
+        .arg("twice.py")
+        .arg("--out")
+        .arg(&crate_dir)
+        .output()
+        .unwrap();
+    assert!(bridged.status.success(), "{bridged:?}");
+
+    let dir_a = crate_dir.clone();
+    let dir_b = crate_dir.clone();
+    let py_a = py.to_string();
+    let py_b = py.to_string();
+    let t_a = std::thread::spawn(move || {
+        rust_anything::from_tests::capture(&dir_a, &[py_a, "test_a.py".into()])
+    });
+    let t_b = std::thread::spawn(move || {
+        rust_anything::from_tests::capture(&dir_b, &[py_b, "test_b.py".into()])
+    });
+    let cap_a = t_a.join().unwrap().unwrap();
+    let cap_b = t_b.join().unwrap().unwrap();
+    assert!(cap_a.tests_passed, "{cap_a:?}");
+    assert!(cap_b.tests_passed, "{cap_b:?}");
+
+    let inputs_a = std::fs::read_to_string(&cap_a.inputs).unwrap();
+    let inputs_b = std::fs::read_to_string(&cap_b.inputs).unwrap();
+
+    assert!(
+        inputs_a.contains("[101]") && inputs_a.contains("[102]"),
+        "run A missing calls:\n{inputs_a}"
+    );
+    assert!(
+        !inputs_a.contains("[201]") && !inputs_a.contains("[202]"),
+        "run A saw run B's calls:\n{inputs_a}"
+    );
+    assert!(
+        inputs_b.contains("[201]") && inputs_b.contains("[202]"),
+        "run B missing calls:\n{inputs_b}"
+    );
+    assert!(
+        !inputs_b.contains("[101]") && !inputs_b.contains("[102]"),
+        "run B saw run A's calls:\n{inputs_b}"
+    );
+
+    let stray_raw: Vec<_> = std::fs::read_dir(crate_dir.join("target/from-tests"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("test-calls") && n.ends_with(".raw.jsonl"))
+        .collect();
+    assert!(
+        stray_raw.is_empty(),
+        "leftover raw capture files: {stray_raw:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn failed_from_tests_spawn_leaves_no_raw_capture_file() {
+    let Some(_py) = common::python() else {
+        return;
+    };
+    let root = project(
+        "failed-spawn",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"twice\"\nversion = \"0.1.0\"\n",
+            ),
+            ("twice.py", "def twice(n: int) -> int:\n    return n * 2\n"),
+        ],
+    );
+    let crate_dir = root.join("port");
+    let bridged = common::cli()
+        .arg("bridge")
+        .arg(&root)
+        .arg("twice.py")
+        .arg("--out")
+        .arg(&crate_dir)
+        .output()
+        .unwrap();
+    assert!(bridged.status.success(), "{bridged:?}");
+
+    let err = rust_anything::from_tests::capture(
+        &crate_dir,
+        &["rust-anything-no-such-test-runner-xyz".into()],
+    );
+    assert!(err.is_err());
+
+    let stray_raw: Vec<_> = std::fs::read_dir(crate_dir.join("target/from-tests"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("test-calls") && n.ends_with(".raw.jsonl"))
+        .collect();
+    assert!(
+        stray_raw.is_empty(),
+        "leftover raw capture files: {stray_raw:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn record_from_tests_reports_capture_byte_cap_from_env() {
+    let Some(py) = common::python() else {
+        return;
+    };
+    let root = project(
+        "cap-env",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"echo\"\nversion = \"0.1.0\"\n",
+            ),
+            ("echo.py", "def echo(s: str) -> str:\n    return s\n"),
+            (
+                "test_cap.py",
+                "from echo import echo\n\
+                 for i in range(500):\n    echo(f'item-{i:04d}-xxxxxxxxxxxxxxxxxxxx')\n",
+            ),
+        ],
+    );
+    let crate_dir = root.join("port");
+    let bridged = common::cli()
+        .arg("bridge")
+        .arg(&root)
+        .arg("echo.py")
+        .arg("--out")
+        .arg(&crate_dir)
+        .output()
+        .unwrap();
+    assert!(bridged.status.success(), "{bridged:?}");
+
+    let recorded = common::cli()
+        .arg("record")
+        .arg(&crate_dir)
+        .args(["--count", "0", "--from-tests", "--", py, "test_cap.py"])
+        .env(rust_anything::from_tests::MAX_BYTES_ENV, "4096")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(recorded.status.success(), "{recorded:?}");
+    let stdout = String::from_utf8_lossy(&recorded.stdout);
+    assert!(
+        stdout.contains("capture stopped at 4 KiB: later calls were not sampled"),
+        "{stdout}"
+    );
 }

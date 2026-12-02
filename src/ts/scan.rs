@@ -7,10 +7,10 @@ use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget, AwaitExpression,
     BinaryExpression, CallExpression, Class, Declaration, DoWhileStatement, ExportAllDeclaration,
     ExportFromDeclaration, Expression, ForInStatement, ForOfStatement, ForStatement, Function,
-    IdentifierReference, ImportDeclaration, ImportExpression, NewExpression, RegExpLiteral,
-    SimpleAssignmentTarget, Statement, StaticMemberExpression, TSAnyKeyword, TSFunctionType,
-    TSMethodSignature, ThrowStatement, TryStatement, UnaryExpression, UpdateExpression,
-    VariableDeclarationKind, WhileStatement, YieldExpression,
+    IdentifierReference, ImportDeclaration, ImportExpression, NewExpression, Program,
+    RegExpLiteral, SimpleAssignmentTarget, Statement, StaticMemberExpression, TSAnyKeyword,
+    TSFunctionType, TSMethodSignature, ThrowStatement, TryStatement, UnaryExpression,
+    UpdateExpression, VariableDeclarationKind, WhileStatement, YieldExpression,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -49,7 +49,25 @@ pub struct FileFacts {
     pub platforms: BTreeSet<Platform>,
     pub loops: usize,
     pub parse_errors: usize,
+    /// Parameters of exported functions that reach a decoder.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decoded: Vec<Decoded>,
 }
+
+/// A parameter of an exported function passed, directly or through one local, to `JSON.parse`,
+/// `atob`, `Buffer.from(x, "base64" | "base64url" | "hex")`, `decodeURIComponent` or
+/// `new URLSearchParams` (#679).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Decoded {
+    pub function: String,
+    pub param: String,
+    /// The outermost decoding call as written, on one line.
+    pub call: String,
+    pub line: u32,
+}
+
+pub const DECODED_INPUT_ADVICE: &str = "generated strings may miss cases that depend on the \
+    decoded content. Record real payloads with `--inputs`.";
 
 const STRING_OFFSET_METHODS: &[&str] = &[
     "slice",
@@ -218,6 +236,7 @@ pub fn scan(path: &str, source: &str) -> FileFacts {
         },
     };
     collector.visit_program(&ret.program);
+    collector.facts.decoded = decoded_params(&ret.program, source, &collector.line_starts);
     for import in &collector.facts.imports {
         if let Some(platform) = platform_of(&import.specifier) {
             collector.facts.platforms.insert(platform);
@@ -234,7 +253,7 @@ struct Collector {
 
 impl Collector {
     fn line(&self, span: Span) -> u32 {
-        u32::try_from(self.line_starts.partition_point(|&s| s <= span.start)).unwrap_or(u32::MAX)
+        line_at(&self.line_starts, span)
     }
 
     fn add(&mut self, risk: Risk, span: Span) {
@@ -262,6 +281,226 @@ impl Collector {
             self.add(Risk::StringOffsets, span);
         }
     }
+}
+
+fn line_at(line_starts: &[u32], span: Span) -> u32 {
+    u32::try_from(line_starts.partition_point(|&s| s <= span.start)).unwrap_or(u32::MAX)
+}
+
+/// A top-level function, declared or assigned to a variable.
+#[derive(Clone, Copy)]
+enum Callable<'p, 'a> {
+    Function(&'p Function<'a>),
+    Arrow(&'p ArrowFunctionExpression<'a>),
+}
+
+impl<'p, 'a> Callable<'p, 'a> {
+    fn of(expr: &'p Expression<'a>) -> Option<Self> {
+        match expr {
+            Expression::FunctionExpression(f) => Some(Callable::Function(f)),
+            Expression::ArrowFunctionExpression(f) => Some(Callable::Arrow(f)),
+            _ => None,
+        }
+    }
+
+    fn params(self) -> &'p [oxc_ast::ast::FormalParameter<'a>] {
+        match self {
+            Callable::Function(f) => &f.params.items,
+            Callable::Arrow(f) => &f.params.items,
+        }
+    }
+}
+
+/// The `const name = (...) => ...` declarations of a `const`, `let` or `var` statement.
+fn callables<'p, 'a>(
+    vars: &'p oxc_ast::ast::VariableDeclaration<'a>,
+) -> impl Iterator<Item = (&'a str, Callable<'p, 'a>)> {
+    vars.declarations.iter().filter_map(|d| {
+        let oxc_ast::ast::BindingPattern::BindingIdentifier(id) = &d.id else {
+            return None;
+        };
+        Some((id.name.as_str(), Callable::of(d.init.as_ref()?)?))
+    })
+}
+
+/// [`Decoded`] for every exported function of a module: `export function`, `export const f =`,
+/// and a local function named in `export { f as g }`.
+fn decoded_params(program: &Program<'_>, source: &str, line_starts: &[u32]) -> Vec<Decoded> {
+    let mut local = BTreeMap::new();
+    let mut exported = Vec::new();
+    for statement in &program.body {
+        match statement {
+            Statement::FunctionDeclaration(f) => {
+                if let Some(id) = &f.id {
+                    local.insert(id.name.as_str(), Callable::Function(f));
+                }
+            }
+            Statement::VariableDeclaration(vars) => local.extend(callables(vars)),
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::FunctionDeclaration(f) => {
+                    if let Some(id) = &f.id {
+                        exported.push((id.name.to_string(), Callable::Function(f)));
+                    }
+                }
+                Declaration::VariableDeclaration(vars) => {
+                    exported.extend(callables(vars).map(|(n, c)| (n.to_string(), c)));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    for statement in &program.body {
+        if let Statement::ExportNamedDeclaration(export) = statement
+            && !export.export_kind.is_type()
+        {
+            for spec in &export.specifiers {
+                if let Some(f) = local.get(spec.local.name().as_str()) {
+                    exported.push((spec.exported.name().to_string(), *f));
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (function, callable) in exported {
+        let params: Vec<String> = callable
+            .params()
+            .iter()
+            .filter_map(|p| match &p.pattern {
+                oxc_ast::ast::BindingPattern::BindingIdentifier(id) => Some(id.name.to_string()),
+                _ => None,
+            })
+            .collect();
+        if params.is_empty() {
+            continue;
+        }
+        let mut finder = DecodeFinder {
+            params,
+            locals: BTreeMap::new(),
+            hits: Vec::new(),
+        };
+        match callable {
+            Callable::Function(f) => finder.visit_function(f, ScopeFlags::Function),
+            Callable::Arrow(f) => finder.visit_arrow_function_expression(f),
+        }
+        for (param, span) in finder.hits {
+            found.push(Decoded {
+                function: function.clone(),
+                param,
+                call: one_line(&source[span.start as usize..span.end as usize]),
+                line: line_at(line_starts, span),
+            });
+        }
+    }
+    found
+}
+
+/// A call's source on one line, cut to a length that fits a note.
+fn one_line(code: &str) -> String {
+    const MAX: usize = 80;
+    let line = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX {
+        return line;
+    }
+    line.chars().take(MAX - 3).chain("...".chars()).collect()
+}
+
+/// Finds the decoding calls that one function's parameters reach.
+struct DecodeFinder {
+    params: Vec<String>,
+    /// Locals assigned from an expression that names a parameter, and that parameter.
+    locals: BTreeMap<String, String>,
+    /// The first decoding call each parameter reaches.
+    hits: Vec<(String, Span)>,
+}
+
+impl DecodeFinder {
+    /// The parameters an expression names, directly or through a local.
+    fn reached(&self, arg: &Argument<'_>) -> Vec<String> {
+        let mut names = Names(Vec::new());
+        names.visit_argument(arg);
+        let mut params = Vec::new();
+        for name in names.0 {
+            let param = if self.params.contains(&name) {
+                Some(name)
+            } else {
+                self.locals.get(&name).cloned()
+            };
+            if let Some(param) = param.filter(|p| !params.contains(p)) {
+                params.push(param);
+            }
+        }
+        params
+    }
+
+    /// Notes each parameter `arg` reaches; false when it reaches none.
+    fn decodes(&mut self, arg: Option<&Argument<'_>>, span: Span) -> bool {
+        let Some(arg) = arg else { return false };
+        let reached = self.reached(arg);
+        for param in &reached {
+            if !self.hits.iter().any(|(p, _)| p == param) {
+                self.hits.push((param.clone(), span));
+            }
+        }
+        !reached.is_empty()
+    }
+}
+
+impl<'a> Visit<'a> for DecodeFinder {
+    fn visit_variable_declarator(&mut self, it: &oxc_ast::ast::VariableDeclarator<'a>) {
+        if let (oxc_ast::ast::BindingPattern::BindingIdentifier(id), Some(init)) =
+            (&it.id, &it.init)
+        {
+            let mut names = Names(Vec::new());
+            names.visit_expression(init);
+            if let Some(param) = names.0.into_iter().find(|n| self.params.contains(n)) {
+                self.locals.insert(id.name.to_string(), param);
+            }
+        }
+        walk::walk_variable_declarator(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let decoder = match &it.callee {
+            Expression::Identifier(id) => {
+                matches!(id.name.as_str(), "atob" | "decodeURIComponent")
+            }
+            Expression::StaticMemberExpression(m) => {
+                match (identifier(&m.object), m.property.name.as_str()) {
+                    (Some("JSON"), "parse") => true,
+                    (Some("Buffer"), "from") => string_arg(it.arguments.get(1))
+                        .is_some_and(|e| matches!(e.as_str(), "base64" | "base64url" | "hex")),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        // The outermost decode is the one named: `atob(raw)` inside `JSON.parse(atob(raw))` is
+        // not a second hit.
+        if !(decoder && self.decodes(it.arguments.first(), it.span)) {
+            walk::walk_call_expression(self, it);
+        }
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        let decoder = identifier(&it.callee) == Some("URLSearchParams");
+        if !(decoder && self.decodes(it.arguments.first(), it.span)) {
+            walk::walk_new_expression(self, it);
+        }
+    }
+}
+
+/// The names an expression reads, outside functions nested in it.
+struct Names(Vec<String>);
+
+impl<'a> Visit<'a> for Names {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.0.push(it.name.to_string());
+    }
+
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
 }
 
 /// `Intl.Segmenter` and its kin, as the callee of a `new` or a call.
@@ -766,6 +1005,97 @@ mod tests {
             "export const a = (n: number) => n.toString()",
         ] {
             assert!(scan("t.ts", code).risks.is_empty(), "{code}");
+        }
+    }
+
+    fn decoded(source: &str) -> Vec<(String, String, String, u32)> {
+        scan("t.ts", source)
+            .decoded
+            .into_iter()
+            .map(|d| (d.function, d.param, d.call, d.line))
+            .collect()
+    }
+
+    /// The #679 shape: a date inside JSON inside base64url.
+    #[test]
+    fn a_parameter_decoded_inside_is_named_with_the_call() {
+        let source = "export function payloadDate(raw: string): string | null {\n  \
+                      try {\n    \
+                      const at = JSON.parse(Buffer.from(raw, \"base64url\").toString(\"utf8\")).at;\n    \
+                      const ms = Date.parse(at);\n    \
+                      return Number.isFinite(ms) ? new Date(ms).toISOString() : null;\n  \
+                      } catch { return null; }\n}\n";
+        assert_eq!(
+            decoded(source),
+            [(
+                "payloadDate".into(),
+                "raw".into(),
+                "JSON.parse(Buffer.from(raw, \"base64url\").toString(\"utf8\"))".into(),
+                3
+            )]
+        );
+        assert_eq!(
+            decoded("export const f = (raw: string) => JSON.parse(atob(raw))\n"),
+            [("f".into(), "raw".into(), "JSON.parse(atob(raw))".into(), 1)]
+        );
+    }
+
+    #[test]
+    fn each_decoder_counts_directly_and_through_one_local() {
+        for (code, call) in [
+            ("JSON.parse(s)", "JSON.parse(s)"),
+            ("atob(s)", "atob(s)"),
+            ("Buffer.from(s, 'base64')", "Buffer.from(s, 'base64')"),
+            ("Buffer.from(s, 'hex')", "Buffer.from(s, 'hex')"),
+            ("decodeURIComponent(s)", "decodeURIComponent(s)"),
+            ("new URLSearchParams(s)", "new URLSearchParams(s)"),
+        ] {
+            let direct = format!("export function f(s: string) {{ return {code} }}");
+            assert_eq!(
+                decoded(&direct),
+                [("f".into(), "s".into(), call.into(), 1)],
+                "{direct}"
+            );
+            let local = format!(
+                "export function f(raw: string) {{\n  const s = raw.trim()\n  return {code}\n}}"
+            );
+            assert_eq!(
+                decoded(&local),
+                [("f".into(), "raw".into(), call.into(), 3)],
+                "{local}"
+            );
+        }
+        // Exported through a list, under another name.
+        assert_eq!(
+            decoded(
+                "function g(q: string) { return new URLSearchParams(q).get('a') }\nexport { g as query }"
+            ),
+            [(
+                "query".into(),
+                "q".into(),
+                "new URLSearchParams(q)".into(),
+                1
+            )]
+        );
+    }
+
+    #[test]
+    fn building_json_or_decoding_something_else_is_not_a_decoded_parameter() {
+        for code in [
+            // Only builds JSON.
+            "export function f(o: object) { return JSON.stringify(o) }",
+            "export const f = (s: string) => JSON.stringify({ s })",
+            // Encodes the string as UTF-8 bytes.
+            "export function f(s: string) { return Buffer.from(s, 'utf8') }",
+            "export function f(s: string) { return Buffer.from(s) }",
+            // Decodes a constant, not the parameter.
+            "export function f(s: string) { return JSON.parse('{}') }",
+            // Not exported.
+            "function f(s: string) { return JSON.parse(s) }",
+            // Two locals away.
+            "export function f(raw: string) { const a = raw.trim(); const b = a + '}'; return JSON.parse(b) }",
+        ] {
+            assert!(decoded(code).is_empty(), "{code}: {:?}", decoded(code));
         }
     }
 

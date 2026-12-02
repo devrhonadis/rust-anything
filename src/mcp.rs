@@ -557,12 +557,12 @@ fn failure(text: &str, args: &Value) -> Value {
     let path = ["crate", "repo", "root"]
         .iter()
         .find_map(|key| args[key].as_str())
-        .unwrap_or("<crate>");
+        .map_or_else(|| "<crate>".to_string(), crate::app::cli_path);
     json!({
         "code": kind.map_or("failed", |k| k.code),
         "message": text,
         "retryable": kind.is_some_and(|k| k.retryable),
-        "next": kind.and_then(|k| k.next).map(|n| n.replace("{path}", path)),
+        "next": kind.and_then(|k| k.next).map(|n| n.replace("{path}", &path)),
     })
 }
 
@@ -762,6 +762,7 @@ fn tool_schemas() -> Value {
                 "float_tolerance": { "type": "number", "description": "Numeric code: floats match when they differ by at most this times the larger magnitude (absolute below 1), e.g. 1e-9. Saved with the crate for diff and gate; 0 removes it. Above 1e-6 needs allow_large_tolerance: it forgives differences that are not rounding." },
                 "allow_large_tolerance": { "type": "boolean", "description": "Allow a float_tolerance above 1e-6." },
                 "ignore_key_order": { "type": "boolean", "description": "Compare objects regardless of key order, now and in every later diff, gate, enable and report; false saves the opposite." },
+                "messages": { "type": "boolean", "description": "Compare error messages as well as error classes, now and in every later diff and gate. Off by default: a thrown error matches on its class only. false saves the opposite." },
                 "node_args": { "type": "array", "items": { "type": "string" }, "description": "Extra arguments for node, e.g. [\"--import=tsx\"]." },
                 "test_command": { "type": "array", "items": { "type": "string" }, "description": "TS/JS or Python: also record every call the original's own test suite makes to the unit's functions, e.g. [\"npx\", \"jest\"] or [\"pytest\"]. Runs in the original's folder." },
                 "profile": { "type": "string", "enum": ["host", "android"], "description": "Record on this machine (default) or on a connected Android device (JVM crates)." },
@@ -869,6 +870,7 @@ fn tool_schemas() -> Value {
                 "keep": { "type": "string", "enum": ["mismatches", "all"], "description": "Append the mismatching fresh cases, or all of them, to cases.jsonl." },
                 "resolve_from": { "type": "string", "description": "Resolve npm packages the original imports from this folder's node_modules." },
                 "sandbox": { "type": "boolean", "description": "Run the original in every round as record's sandbox does: no network, its repository read-only and a CPU limit and, on Linux only, a memory limit. Fails when bubblewrap (Linux) or sandbox-exec (macOS) is missing rather than fuzzing unsandboxed." },
+                "generator": { "type": "string", "description": "Command that prints each round's inputs in record's --inputs format ({\"fn\": .., \"args\": [..]}, kwargs and class lines), in place of the built-in generator; it runs with RUST_ANYTHING_SEED and RUST_ANYTHING_CASES set, so a seed replays it. A non-zero exit or a bad line fails the run." },
                 "node_args": { "type": "array", "items": { "type": "string" }, "description": "Extra arguments for node, e.g. [\"--import=tsx\"]." },
             }, "required": ["crate"] },
         },
@@ -916,7 +918,7 @@ fn tool_schemas() -> Value {
         },
         {
             "name": "gate",
-            "description": "Definition of done: fmt, clippy -D warnings, cargo test, unsafe with SAFETY comments only, no unimplemented functions, build, API present, recorded behavior matches, held-out inputs (fresh ones from a new seed and recorded ones with one change) match the original (TypeScript/JavaScript napi ports only; other languages skip the check with a note, and `held_out_cases: 0` turns it off), no recorded values hard-coded in the port, the port neither runs the original, starts any other program nor reads the recording, no tests or assertions removed since the last passing gate, and a recording that is the one `record` wrote (fingerprint present, original unchanged, no case edited, removed, dropped or missing for an export). `comparison` and `notes` say what the verdict leaned on (float tolerance, key order, known differences, accept_* flags, escape-hatch comments). A failed gate sets isError and `verdict: \"fail\"`.",
+            "description": "Definition of done: fmt, clippy -D warnings, cargo test, unsafe with SAFETY comments only, no unimplemented functions, build, API present, recorded behavior matches, held-out inputs (fresh ones from a new seed and recorded ones with one change) match the original (TypeScript/JavaScript napi and Python PyO3 ports; other languages skip the check with a note, and `held_out_cases: 0` turns it off), no recorded values hard-coded in the port, the port neither runs the original, starts any other program nor reads the recording, no tests or assertions removed since the last passing gate, and a recording that is the one `record` wrote (fingerprint present, original unchanged, no case edited, removed, dropped or missing for an export). `comparison` and `notes` say what the verdict leaned on (float tolerance, key order, known differences, accept_* flags, escape-hatch comments). A failed gate sets isError and `verdict: \"fail\"`.",
             "inputSchema": { "type": "object", "properties": {
                 "crate": crate_dir,
                 "node_args": { "type": "array", "items": { "type": "string" }, "description": "Extra arguments for node, e.g. [\"--import=tsx\"]." },
@@ -984,6 +986,7 @@ fn tool_schemas() -> Value {
                 "repo": { "type": "string", "description": "Repository root." },
                 "check": { "type": "boolean", "description": "Build and replay (default true)." },
                 "library": { "type": "boolean", "description": "Treat the repository as a library even if it has a main: the front door is a Rust crate with the public API, re-exporting each wired unit's port. Found by default when there is no main and no server." },
+                "commands": { "type": "array", "items": { "type": "string" }, "description": "Explicit CLI subcommands (skips command inference from recorded cases)." },
             }, "required": ["repo"] },
         },
         {
@@ -1345,6 +1348,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 .map(|t| crate::tolerance::check_bounded(t, allow_large))
                 .transpose()?;
             let ignore_key_order = opt_bool(args, "ignore_key_order")?;
+            let messages = opt_bool(args, "messages")?;
             let pin_clock = opt_bool(args, "pin_clock")?;
             let sandbox = opt_bool(args, "sandbox")?.unwrap_or(false);
             let allow_dropped = opt_usize(args, "allow_dropped")?.unwrap_or(0);
@@ -1360,22 +1364,33 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 !sandbox || test_command.is_empty(),
                 crate::from_tests::NOT_SANDBOXED
             );
+            let mut _run_inputs = crate::from_tests::RunInputsGuard::new(&crate_dir);
+            let mut captured_inputs = None;
             let captured = if test_command.is_empty() {
                 None
             } else {
                 let c = crate::from_tests::capture(&crate_dir, &test_command)?;
-                inputs = Some(crate::from_tests::with_own_inputs(
-                    &crate_dir,
-                    inputs.as_deref(),
-                    &c.inputs,
-                )?);
-                Some(serde_json::json!({
+                _run_inputs.track(&c.inputs);
+                let combined =
+                    crate::from_tests::with_own_inputs(&crate_dir, inputs.as_deref(), &c.inputs)?;
+                _run_inputs.track(&combined);
+                captured_inputs = Some(c.inputs.clone());
+                inputs = Some(combined);
+                let mut summary = serde_json::json!({
                     "per_function": c.per_function,
                     "not_captured": c.skipped,
                     "tests_passed": c.tests_passed,
-                }))
+                });
+                if let Some(bytes) = c.stopped_at_bytes {
+                    summary["stopped_at_bytes"] = serde_json::json!(bytes);
+                    summary["warning"] = serde_json::json!(c.capped_notice());
+                }
+                Some(summary)
             };
             let _lock = crate::fuzz::RecordingLock::take_recovered(&crate_dir)?;
+            if let Some(captured_path) = &captured_inputs {
+                crate::from_tests::publish_test_inputs(&crate_dir, captured_path)?;
+            }
             let settings = crate::recording::Settings::save(&crate_dir)?;
             let recorded = (|| {
                 if let Some(t) = float_tolerance {
@@ -1386,6 +1401,11 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 if let Some(on) = ignore_key_order {
                     let mut manifest = bridge::Manifest::load(&crate_dir)?;
                     manifest.ignore_key_order = on;
+                    manifest.save(&crate_dir)?;
+                }
+                if let Some(on) = messages {
+                    let mut manifest = bridge::Manifest::load(&crate_dir)?;
+                    manifest.messages = on;
                     manifest.save(&crate_dir)?;
                 }
                 let helper = match pin_clock {
@@ -1532,6 +1552,9 @@ fn call(name: &str, args: &Value) -> Result<Value> {
             let mut value = serde_json::to_value(d)?;
             value["comparison"] = serde_json::to_value(&comparison)?;
             value["comparison_line"] = json!(comparison.line());
+            if let Some(line) = comparison.messages_line() {
+                value["messages_line"] = json!(line);
+            }
             value["recording"] = serde_json::to_value(&verified)?;
             value
         }
@@ -1554,6 +1577,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
             let crate_dir = path("crate")?;
             let resolve_from = opt_path("resolve_from")?;
             let keep = keep_arg(args)?;
+            let generator = opt_string(args, "generator")?;
             let time = match opt_f64(args, "time")? {
                 Some(0.0) => Some(std::time::Duration::ZERO),
                 Some(t) if t.is_finite() && t > 0.0 => {
@@ -1573,6 +1597,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 resolve_from: resolve_from.as_deref(),
                 node_args: &strings("node_args")?,
                 sandbox: opt_bool(args, "sandbox")?.unwrap_or(false),
+                generator: generator.as_deref(),
             })?)?
         }
         "shadow" => {
@@ -1746,7 +1771,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
             )?;
             let server_args = opt_string_list(args, "args")?;
             let fresh = opt_string_list(args, "fresh")?;
-            serde_json::to_value(app::record(&app::RecordOptions {
+            let outcome = app::record(&app::RecordOptions {
                 repo: &repo,
                 run: &strings("run")?,
                 inputs: inputs.as_deref(),
@@ -1765,7 +1790,8 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 ready_request: ready.as_deref(),
                 effects,
                 sandbox: opt_bool(args, "sandbox")?.unwrap_or(false),
-            })?)?
+            })?;
+            serde_json::to_value(outcome)?
         }
         "app_replay" => {
             let repo = path("repo")?;
@@ -1788,10 +1814,12 @@ fn call(name: &str, args: &Value) -> Result<Value> {
         }
         "app_front_door" => {
             let repo = path("repo")?;
+            let commands = strings("commands")?;
             serde_json::to_value(front_door::front_door(&front_door::FrontDoorOptions {
                 repo: &repo,
                 library: opt_bool(args, "library")?.unwrap_or(false),
                 check: opt_bool(args, "check")?.unwrap_or(true),
+                commands: &commands,
             })?)?
         }
         "app_wire" => {
@@ -2885,6 +2913,19 @@ mod tests {
             )["code"],
             "failed"
         );
+        let spaced = json!({ "crate": "my app/rust/slug" });
+        assert_eq!(
+            failure("no recorded cases to compare", &spaced)["next"],
+            if cfg!(windows) && std::env::var_os("MSYSTEM").is_none() {
+                "rust-anything record \"my app/rust/slug\""
+            } else {
+                "rust-anything record 'my app/rust/slug'"
+            }
+        );
+        assert_eq!(
+            failure("no recorded cases to compare", &json!({}))["next"],
+            "rust-anything record <crate>"
+        );
     }
 
     #[test]
@@ -3037,8 +3078,10 @@ mod tests {
     }
 
     /// Input lines, each sent once the file it waits for (if any) exists.
+    #[cfg(unix)]
     struct Gated(std::collections::VecDeque<(Option<PathBuf>, Vec<u8>)>);
 
+    #[cfg(unix)]
     impl std::io::Read for Gated {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let Some((gate, line)) = self.0.front_mut() else {
@@ -3060,6 +3103,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn serve_lines(lines: &[(Option<&Path>, Value)]) -> (Vec<Value>, Duration) {
         let input = Gated(
             lines
@@ -3410,7 +3454,12 @@ mod tests {
         assert!(refused(json!({ "keep": "yes" })).contains("keep"));
         assert!(refused(json!({ "strict": 1 })).contains("strict"));
         assert!(refused(json!({ "lang": ["klingon"] })).contains("`lang` must be language names"));
-        assert!(refused(json!({ "lang": ["go"] })).contains("no built-in original for Go"));
+        // The wording depends on whether `go` is on PATH; both say Go has no built-in original.
+        let go = refused(json!({ "lang": ["go"] }));
+        assert!(
+            go.contains("Go") && go.contains("no built-in original"),
+            "{go}"
+        );
         assert!(call("bench", &json!({ "crate": ".", "min_ms": -5 })).is_err());
         assert!(call("report", &json!({ "crate": ".", "min_ms": "100" })).is_err());
         assert!(call("diff", &json!({ "crate": ".", "float_tolerance": "1e-9" })).is_err());
@@ -3472,6 +3521,10 @@ mod tests {
             (
                 "record",
                 json!({ "crate": ".", "pin_clock": 1, "test_command": ["nonexistent"] }),
+            ),
+            (
+                "record",
+                json!({ "crate": ".", "messages": "true", "test_command": ["nonexistent"] }),
             ),
             ("diff", json!({ "crate": ".", "ignore_key_order": "false" })),
             ("package", json!({ "crate": ".", "dry_run": "true" })),

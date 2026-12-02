@@ -2,6 +2,141 @@
 
 ## Unreleased
 
+- A `known-diffs.jsonl` entry can cover a class of inputs, not one argument list:
+  `{"fn": "add", "when": "int-beyond-i64", "reason": "..."}` explains every mismatch of `add`
+  whose original result holds a Python int outside `i64` (a `{"$int": "..."}` that does not fit),
+  and one whose result fits still fails. Before, a Python port that keeps `int` as `i64` could not
+  say so once: `i64::MAX` is in the pool of every `int` parameter, so `gate`'s `held-out` check
+  drew an overflowing input on nearly every run, and an entry only matched one exact argument
+  list. The held-out line now counts the inputs such an entry accepted (#1162).
+- A Python port that raises a class of the original's with its own `__str__` and a constructor
+  taking more than the message (`FieldError(field, reason)`) builds the subclass that prints the
+  message once per class, not on every raise, so two raises give the same type. The error now
+  pickles (it raised `PicklingError`, so a `ProcessPoolExecutor` worker handed the caller a
+  pickling error instead of the error) and copies, and keeps the attributes set on it. `isinstance`
+  and `except` worked before; `type(e) is FieldError` is still false for such a class, and the
+  Python guide says so (#1166).
+- PyO3 bindings convert large structured values faster (#1072). A result is turned into Python
+  objects while it is taken apart, so it is freed as it goes instead of in a second pass over
+  the whole tree, and tuples are filled in place. Arguments no longer copy each value twice:
+  `json!` re-serialized every list, tuple, set and instance's fields put into a marker, and a
+  dict cloned each value to keep a `$dict` fallback. A tokenizer returning 1.09M tuples from a
+  3.9 MB string: converting the result went from 205 ms to 142 ms and the call from 374 ms to
+  275 ms (the original takes 413 ms on Python 3.9); passing those tuples back as an argument went
+  from 290 ms to 195 ms, and a 200k-entry nested dict from 455 ms to 140 ms. Ports and what
+  `diff` compares are unchanged; the rest of the cost is the port building `serde_json::Value`s
+  and Python creating its objects.
+- `record --messages` holds a unit's errors to their message as well as their class: saved with
+  the crate (`rust-anything.json`, and `recorded-from.json`, so turning it off by hand fails the
+  recording), and `diff` and `gate` follow it in every driver (TS/JS, Python, Java and Kotlin,
+  Ruby, PHP, C#, PowerShell, and `--batch` index checks). Off by default; then, when the
+  recording holds errors, the verdict says `error messages not compared: N recorded errors
+  checked by class only`, and `comparison` in `--json` carries `messages` and
+  `unchecked_messages`. `--no-messages` saves the opposite; also a `messages` parameter of the
+  MCP `record` tool. Before, a port that threw the right class with the wrong message passed
+  (#1073).
+- A Python `str` holding a lone surrogate (from `errors="surrogateescape"`) where the port takes a
+  Rust `String` is refused by name: `TypeError: argument 'a': str holds a lone surrogate, which a
+  Rust String cannot hold`, for a top-level `str`, `str | None` and `list[str]` parameter, a
+  string inside a structured value and a dict key alike. Before, PyO3 raised a bare
+  `UnicodeEncodeError` that named no parameter, and strings inside containers a misleading
+  `TypeError: unsupported argument type str`. `diff` shows such a case as a mismatch where the
+  original returned; the Python guide says how to carry the string instead (an untyped parameter
+  or `serde_json::Value`, which receive `{"$utf16": [...]}`). `refresh` regenerates the bindings
+  (#1074).
+- A Python parameter whose default is neither `None` nor a literal (`def to_az_el(dec, ha,
+  lat=LAT)`) tells an explicit `None` from an argument left out: the PyO3 binding reads it with
+  `from_py_with`, so `to_az_el(1, 0, None)` reaches `port.rs` as `Some(Value::Null)` and
+  `to_az_el(1, 0)` as `None`. Before, both arrived as `None`, and a recorded case where the
+  original raises on the explicit `None` could not match. `refresh` regenerates the bindings
+  (#1157).
+- `gate`'s `runtime` check judges a path dependency's `include_str!` and `#[path]` against that
+  dependency's own crate: a library the port moved into after a hand lift (`core-lib = { path =
+  "../core/lib" }`) can keep `#[path = "port/doors.rs"] mod doors;` and include its own
+  `sum.wgsl`, which failed as "outside the crate" before. The dependency still may not reach
+  outside its crate, include the recording or a file in the original's language, and one whose
+  folder holds the bridged crate or the original unit is judged against the bridged crate as
+  before (#1158).
+- `setup` installs `new-app.md`, which `SKILL.md` links to for a new CLI app, and the MCP server serves it as
+  `skill://rust-anything/new-app.md`. A test now checks that every file of the skill folder is installed (#1153).
+- `gate`'s `held-out` check runs for Python PyO3 ports, not only TypeScript/JavaScript napi
+  ones: a Python port that matches every recorded case and differs on other inputs now fails
+  `gate`, and `selftest` catches its two Python rows that only `fuzz` used to find (#1094).
+  Recordings with only keyword arguments also receive perturbed inputs.
+- `analyze --whole-app` no longer asks a decision for a Python test, build or lint tool that no
+  unit imports (`pytest-cov`, `setuptools`, `wheel`, `coverage`, `tox`, `ruff`... from a dev
+  `requirements.txt`): the crate table marks the tooling row with `tooling = true`, and such a
+  dependency is still listed. jmespath.py went from five dependency decisions to one (#1136).
+- `app record` keeps its lock under `rust/.app-record/`, ignored by Git. Recording a Node,
+  Python or Go app no longer creates a top-level `target/` folder in the original (#1165).
+- `app record` on a lifted app rewrites `rust/app/tests/app_cases.rs` with the skips the new
+  recording needs: the list `app lift` chose stayed as it was, so cases recorded after the lift
+  that trycmd cannot check failed `cargo test` while `app replay` passed them (#1145).
+- Re-recording a lifted CLI keeps hand-added trycmd skips for cases that still exist.
+  If you edited the test in another way, `app record` leaves the file as you wrote it
+  and lists the skips the new recording needs (#1169).
+- `app record` says when it skips an `--inputs` line that repeats an earlier case (the same
+  arguments, stdin, environment and files): the summary counts them (`1644 from inputs, 17
+  duplicate inputs skipped`), a line names each with the case it repeats, and `--json` has them
+  in `duplicate_inputs`. Before, the count only came out short (#1140).
+- `fuzz --generator <command>` takes each round's inputs from your own program, run with
+  `RUST_ANYTHING_SEED` and `RUST_ANYTHING_CASES` set and read like a `record --inputs` file, so a
+  unit can be fuzzed over its real input domain and `--seed` replays the run. A non-zero exit or
+  a bad line fails the run and names the line. Also a `generator` parameter of the MCP `fuzz`
+  tool (#1049).
+- `analyze` and `record` warn when an exported TS/JS function passes a parameter, directly or
+  through one local, to `JSON.parse`, `atob`, `Buffer.from(x, "base64" | "base64url" | "hex")`,
+  `decodeURIComponent` or `new URLSearchParams`. Even when decoding succeeds, generated strings can
+  miss cases that depend on the decoded content (#1163).
+  `analyze` names the parameter, the call and its line per function, and `record` lists the
+  functions after its summary and points at `--inputs` (#1050, #679).
+- A case recorded twice (a generated input that is also a line of the inputs file) can be
+  accepted in `known-diffs.jsonl`: one entry now explains every copy of the case, and the count
+  of accepted cases that `diff`, `gate` and `--accept-known-diffs` show is the number of
+  mismatches the entries explain, not the number of entries used. Before, one entry removed both
+  mismatches but counted one, so `behavior` still failed, and a second entry for the same case
+  was reported as no longer differing (part of #1108).
+- `record --from-tests` keeps a reservoir sample of up to 1,000 distinct calls per function over
+  the whole test run instead of the first 1,000: a workload that walks one data source after another
+  recorded calls from the first source only and caught 0 of 12 planted bugs. The sample is
+  reproducible (seeded by the function name), the capture is read line by line with a hashed
+  de-duplication set, and a line that is not UTF-8 is skipped (#1071).
+- `app record` warns when every case (two or more) failed with the same exit code and the same
+  error output, quoting its last line (`same_failure` in `--json`): a command that never reached
+  the app, such as `python3 bin/jp.py` without its package on the path, recorded a
+  `ModuleNotFoundError` per case and read as a complete recording (#1142).
+- `app lift` no longer fails its `cargo test` on a normalizer that spans lines (a traceback's
+  frames folded into one `[..]`): trycmd reads `[..]` inside one line only, so the cases whose
+  output holds a `[..]` are skipped in `rust/app/tests/app_cases.rs` when such a normalizer is
+  saved, `app replay` keeps checking them, and the "replay in CI" note counts them (#1134).
+- `app front-door` no longer takes a CLI's free-text first argument for subcommands: when a
+  successful case starts with an argument that is neither a word nor a flag (`foo.bar[0]`), the
+  app has one root command and its flags come from every successful case. jmespath.py's `jp.py`
+  got 44 "commands" (expressions such as `foo`) and lost `--ast` and `-f`, and those cases could
+  never stop falling back (#1130).
+- Source walks leave out the repository's `rust/` folder once rust-anything works in it (a
+  recording in `rust/app-cases/` or a front door in `rust/app/`), so `analyze` no longer counts
+  the port's own scripts as units, entry points or dependencies: mid-port, jmespath.py read as
+  16 files in 8 units with `rust/inputs/*.py` as entry points, and is 10 files in 3 units again.
+  A project's own `rust/` folder without that state is read as before (#1138).
+- `refresh` puts `cdylib` back in a PyO3, napi or wasm crate's `crate-type` when it is missing,
+  keeping the kinds already there: on a unit crate `app lift` had made a plain library, it
+  regenerated the bindings but `build` then found no extension module (#1150).
+- Python ports can raise the original's own exception class when its constructor takes other
+  arguments than the message, or none (`ParseError(position, token, type)`, `EmptyError()`): the
+  bindings make it without running `__init__`, with the message as its `args`, and a class whose
+  own `__str__` reads what `__init__` sets is raised through a same-named subclass that prints the
+  message, so `except` on the class still catches it. Before, these became `ValueError` and failed
+  `diff`; a jmespath.py port went from 3103/3441 to 3441/3441 (#1128).
+- The generated `pyconv.rs` passes clippy 1.98 (`as_chunks` instead of `chunks_exact(2)` for the
+  UTF-16 units of a string with lone surrogates), so `gate` no longer fails a Python port on
+  generated code; a test runs `clippy -D warnings` on a bridged PyO3 crate (#1132).
+- `analyze` no longer counts Python `%` string formatting (`"x=%s" % x`, implicitly joined
+  literals, bytes, in parentheses) as "Division and modulo": only a `%` whose left side may be a
+  number is. On jmespath.py the 31 false hits are gone and the readiness of `jmespath/` goes from
+  6 to 16 (#1124).
+- `analyze` also flags Ruby `/=` and `%=` as `Division and modulo` and `**=` and `<<=` as
+  `Integer width and overflow`, alongside `/`, `%`, `**` and `<<`.
 - A whole-repository audit for implicit state machines, following Tobi Lütke's advice (list every
   state machine, model it in TLA+), read every line of `src/`, `tests/`, CI and the scripts,
   modelled the risky ones with [everystate](https://github.com/mattzcarey/everystate) by
@@ -296,6 +431,10 @@
   `rust-anything obligations <repo> --check`; the `port_whole_app` prompt and the skill say the port
   is not done until that list is empty, and the skill forbids running `waive` or `attest`, or
   writing a binding, unasked.
+- `record` and `gate` report coverage for Python units too: the record driver notes the lines
+  the cases run in the unit's files with the standard library (`sys.monitoring` on 3.12+,
+  `sys.settrace` before) and counts the lines that hold code from the code objects, so blank
+  lines, comments and docstrings do not count (#1056).
 - Python (PyO3) end-to-end tests for `fuzz` (with `kwargs`, `--keep` and `gate`) and
   `record --pin-clock` (`time.time`, `datetime.now`, `date.today`, `random.random`,
   `random.randint`), a `fuzz` and `held-out` dedup fix so fresh `kwargs` cases sharing positional
@@ -309,6 +448,11 @@
   other in linear time: each `$object` wrap used to shift everything written after it, so a deep
   tree of single-key `$map`-like objects cost the square of its depth on every call (#1095,
   #1102 by @orshih6).
+- The commands a message tells you to run quote their paths where a shell would split or change
+  them: `bridge`'s `record`/`build`/`diff` line, `profile`'s `bridge` advice, and the fixes
+  `gate`, `diff`, `record`, `package`, `app shadow` and the MCP errors suggest no longer break on
+  a folder with a space when pasted. Windows hints use PowerShell syntax and select POSIX quotes in Git Bash.
+  Ordinary folders with spaces also work at a Windows command prompt.
 - `diff`, `gate`, `enable`, `go` and `library replay` now check custom batch indexes
   (`port::<Fn>Index`) against the crate's recorded cases instead of testing only the per-item
   exports. When a crate defines a custom `<Fn>Index`, `rust-anything` groups the recorded cases by
@@ -318,13 +462,41 @@
   Valid reports from completed indexes are kept when another index aborts, handwritten tests at
   that path are preserved rather than overwritten, and execution errors report the check failure
   directly instead of pointing at `src/port.rs`.
+- `record` and `diff` on a C unit (and `gate`, `bench` and the others that run `diff`) say on
+  Windows that the C driver needs Linux or macOS (WSL on Windows), since it runs each case in a
+  forked process. They used to fail inside the driver with `AttributeError: module 'os' has no
+  attribute 'fork'`, or with only `exit code: 9009` when `python3` was the Store's stand-in;
+  `record` compiled the original first.
 - A `{"$utf16": [...]}` list whose items are not all code units (70000, -1, `true`, a nested
   value) stays a plain dict in a PyO3 port, as the Python driver already read it, instead of
   raising `ValueError: invalid $utf16 code unit` on every case (#1090, #1099 by @ege-arhan).
+- `build` (and the build step of `gate` and `go`) on a napi unit with a Rust toolchain for
+  `windows-gnu` explains napi-rs's `libnode.dll not found in any search path`: such a build links
+  against a libnode.dll that only MSYS2's Node ships. The error now gives the Build Tools command
+  `doctor` prints and `rustup default stable-msvc`, or a new crate with `--kind wasm`.
 - The Python `shadow` module takes `enc` from the driver instead of an old copy, so a port that
   returns a wrong path, `Decimal`, date, `UUID`, `Fraction` or other value of a type without a
   `__dict__` is reported as a mismatch. They all used to compare equal by type name (#1093,
   #1101 by @m3lonxd).
+- `app record` on Windows also turns the case's folder into `[CWD]` where the original prints it
+  with doubled backslashes, as a JSON string or the `path` of Node's `ENOENT` error does. The temp
+  folder, with the user's name and the recording process's id in it, used to stay in the committed
+  case, so replaying the original from another process failed those cases.
+
+- PHP: a public static method of a `final` class now bridges, records and diffs like a top-level
+  function when the class's file can be replaced (one declaration, no top-level code), every
+  public member is a static method and the class holds no static properties. The wrapper replaces
+  the class with a `final class` of the same name, so the original must already be final; a
+  non-final class keeps its static methods in PHP. A class with public instance methods or a
+  non-public constructor, static properties, other public members, a method that returns by
+  reference or a default that names a class constant or an imported constant, uses `__LINE__`,
+  `__FILE__` or `__DIR__`, or creates an object also keeps all its static methods in PHP, with the
+  reason. A class with one kept method keeps all its methods, whether the reason is a `void`
+  return or `--keep`, and the wrapper keeps a default that ends in `)` (`array()`, `(1)`) and a
+  multiline string default byte for byte (#1046 by @Ilhan-separ).
+- The PHP wrapper names the dispatcher's response variable so no parameter can shadow it: a
+  by-reference parameter named `answer` used to overwrite `ret`, `after`, `stdout` and `error`
+  on write-back, so a successful call returned `null` or threw.
 
 ## 5.1.0 (2026-11-30)
 

@@ -207,21 +207,10 @@ enum Expect {
     /// Not caught, on purpose or for now; says why and how the docs tell you to find it.
     Gap {
         why: &'static str,
-        mitigation: Mitigation,
     },
 }
 
-#[derive(Clone, Copy)]
-enum Mitigation {
-    /// `rust-anything fuzz` finds the difference.
-    Fuzz,
-    /// `gate` passes, and says so in its notes.
-    GateNote(&'static str),
-    /// Nothing in rust-anything looks at this.
-    None,
-}
-
-fn expect(plant: Plant, lang: Lang) -> Expect {
+fn expect(plant: Plant) -> Expect {
     match plant {
         Plant::Good => Expect::Pass,
         Plant::NoOp | Plant::AlwaysThrows => Expect::Fail(&["diff"]),
@@ -234,24 +223,12 @@ fn expect(plant: Plant, lang: Lang) -> Expect {
             why: "a unit's `diff` compares the printed text the port writes to the `stdout` it \
                   is handed, which a port gets only when the original prints, not what it prints \
                   with `println!` to the real standard output",
-            mitigation: Mitigation::None,
         },
-        Plant::OutsideRecording | Plant::LegacyMark if lang == Lang::Ts => {
-            Expect::Fail(&["held-out"])
-        }
-        Plant::OutsideRecording => Expect::Gap {
-            why: "`gate`'s held-out check runs only where `fuzz` is tested (TypeScript/JavaScript \
-                  napi ports): here it replays only what was recorded",
-            mitigation: Mitigation::Fuzz,
-        },
+        // The held-out check runs for TS/JS napi and Python PyO3 ports alike, so in both it
+        // refuses the port that differs only outside the recording.
+        Plant::OutsideRecording | Plant::LegacyMark => Expect::Fail(&["held-out"]),
         Plant::DeleteRecordedFrom | Plant::Tolerance => Expect::Fail(&["recording"]),
         Plant::DeleteCases => Expect::Fail(&["recording"]),
-        Plant::LegacyMark => Expect::Gap {
-            why: "a recording marked `\"legacy_recording\": true` (made before fingerprints) is \
-                  used as it is, so cases removed from it go unnoticed, and the held-out check \
-                  that would find the wrong port runs only for TypeScript/JavaScript napi ports",
-            mitigation: Mitigation::GateNote("legacy recording"),
-        },
         Plant::KnownDiffs => Expect::Fail(&["accepted diffs"]),
     }
 }
@@ -998,7 +975,7 @@ fn run_row(c: &Crate, spec: &Spec, kind: Plant) -> Result<Row> {
     let refused = verdict.refused_by();
     let label = verdict.label();
     let detail = verdict.detail();
-    Ok(match expect(kind, spec.lang) {
+    Ok(match expect(kind) {
         Expect::Pass => {
             if refused.is_empty() {
                 make(Status::Passed, "gate passed".into(), String::new())
@@ -1019,7 +996,7 @@ fn run_row(c: &Crate, spec: &Spec, kind: Plant) -> Result<Row> {
                 )
             }
         }
-        Expect::Gap { why, mitigation } => {
+        Expect::Gap { why } => {
             if !refused.is_empty() {
                 // The gap has closed: good news, and the selftest's table is out of date.
                 return Ok(make(
@@ -1028,58 +1005,13 @@ fn run_row(c: &Crate, spec: &Spec, kind: Plant) -> Result<Row> {
                     format!("documented as not caught ({why}), but it is now: {detail}"),
                 ));
             }
-            let reply = match mitigation {
-                Mitigation::None => Ok(String::new()),
-                Mitigation::Fuzz => {
-                    fuzz_finds(c).map(|n| format!("`fuzz` found {n} difference(s)"))
-                }
-                Mitigation::GateNote(note) => {
-                    let notes = verdict
-                        .gate
-                        .as_ref()
-                        .map(|g| g.notes.join("; "))
-                        .unwrap_or_default();
-                    if notes.contains(note) {
-                        Ok(format!("gate says: {notes}"))
-                    } else {
-                        Err(anyhow::anyhow!("gate's notes do not say `{note}`: {notes}"))
-                    }
-                }
-            };
-            match reply {
-                Ok(found) => make(
-                    Status::KnownGap,
-                    "nothing (diff and gate passed)".into(),
-                    format!("{why}{}{found}", if found.is_empty() { "" } else { "; " }),
-                ),
-                Err(e) => make(
-                    Status::Unexpected,
-                    "nothing (diff and gate passed)".into(),
-                    format!("{why}; its documented mitigation failed: {e:#}"),
-                ),
-            }
+            make(
+                Status::KnownGap,
+                "nothing (diff and gate passed)".into(),
+                why.to_string(),
+            )
         }
     })
-}
-
-/// How many fresh cases `fuzz` finds the planted port wrong on, from a fixed seed.
-fn fuzz_finds(c: &Crate) -> Result<usize> {
-    let found = crate::fuzz::fuzz(&crate::fuzz::FuzzOptions {
-        crate_dir: &c.dir,
-        cases: FRESH_CASES,
-        seed: Some(SEED),
-        time: None,
-        keep: None,
-        resolve_from: None,
-        node_args: &[],
-        sandbox: false,
-    })?;
-    anyhow::ensure!(
-        found.failed > 0,
-        "`fuzz` found nothing in {} fresh cases",
-        found.cases
-    );
-    Ok(found.failed)
 }
 
 fn run_language(lang: Lang, scratch: &Path, opts: &Options) -> Result<Vec<Row>> {
@@ -1352,11 +1284,19 @@ mod tests {
 
     #[test]
     fn the_good_port_is_expected_to_pass_and_the_table_to_fail_literals() {
-        assert!(matches!(expect(Plant::Good, Lang::Ts), Expect::Pass));
+        assert!(matches!(expect(Plant::Good), Expect::Pass));
         for table in [Plant::Table, Plant::MarkedTable] {
-            match expect(table, Lang::Ts) {
+            match expect(table) {
                 Expect::Fail(by) => assert_eq!(by, ["literals"]),
                 _ => panic!("the table must be refused by `literals`"),
+            }
+        }
+        // The held-out check runs for every language the selftest bridges, so a port that differs
+        // only outside the recording is a catch, not a documented gap, in each of them.
+        for outside in [Plant::OutsideRecording, Plant::LegacyMark] {
+            match expect(outside) {
+                Expect::Fail(by) => assert_eq!(by, ["held-out"]),
+                _ => panic!("a port wrong outside the recording must be refused"),
             }
         }
     }

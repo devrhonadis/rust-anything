@@ -70,6 +70,49 @@ fn recorded_from(name: &str, source: &str, port: &str, count: usize) -> (PathBuf
     (repo, dir)
 }
 
+/// A Python repository with one file, bridged with PyO3 into `<repo>/rust/unit`, with a port, its
+/// recording and a build. Needs `python3` and cargo.
+fn recorded_py(name: &str, source: &str, port: &str, count: usize) -> (PathBuf, PathBuf) {
+    let repo = std::env::temp_dir().join(format!("rust-anything-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("pyproject.toml"),
+        format!("[project]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+    )
+    .unwrap();
+    std::fs::write(repo.join("calc.py"), source).unwrap();
+    let dir = repo.join("rust/unit");
+    bridge::bridge(&bridge::Options {
+        root: &repo,
+        unit: "calc.py",
+        kind: Some(Kind::Pyo3),
+        out: Some(dir.clone()),
+        name: Some(format!("{name}-rs")),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    std::fs::write(dir.join("src/port.rs"), port).unwrap();
+    bridge::refresh(&dir).unwrap();
+    harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count,
+        inputs: None,
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    harness::build(&dir).unwrap();
+    (repo, dir)
+}
+
 fn check(checks: &[Check], name: &str) -> Option<(bool, String)> {
     checks
         .iter()
@@ -228,10 +271,117 @@ fn a_port_that_loops_on_an_unseen_input_fails_the_check_instead_of_hanging_gate(
     std::fs::remove_dir_all(&repo).unwrap();
 }
 
+/// A Python caller may pass ints to `float` parameters, and int-ness leaks into an unconverted
+/// sum, so `sum3` returns `float(...)` as a port taking `f64` does. `tag` has a keyword-only
+/// parameter, to check those cases survive the draws.
+const PY_SOURCE: &str = "def sum3(a: float, b: float, c: float) -> float:\n    return float(a + b + c)\n\n\n\
+     def tag(text: str, *, suffix: str = \"!\") -> str:\n    return text + suffix\n";
+
+const PY_CORRECT: &str = "pub fn sum3(a: f64, b: f64, c: f64) -> Result<f64, String> {\n    \
+                          Ok(a + b + c)\n}\n\n\
+                          pub fn tag(text: String, suffix: String) -> Result<String, String> {\n    \
+                          Ok(format!(\"{text}{suffix}\"))\n}\n";
+
+/// Matches the recorded cases and differs when all three arguments are above 1.
+const PY_APPROXIMATE: &str = "pub fn sum3(a: f64, b: f64, c: f64) -> Result<f64, String> {\n    \
+                              if a > 1.0 && b > 1.0 && c > 1.0 {\n        Ok(a + b)\n    } else {\n        \
+                              Ok(a + b + c)\n    }\n}\n\n\
+                              pub fn tag(text: String, suffix: String) -> Result<String, String> {\n    \
+                              Ok(format!(\"{text}{suffix}\"))\n}\n";
+
 #[test]
-fn a_python_unit_skips_the_check_and_says_why() {
-    let repo =
-        std::env::temp_dir().join(format!("rust-anything-held-out-py-{}", std::process::id()));
+fn a_python_port_that_matches_every_recorded_case_but_not_other_inputs_fails_gate() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py("held-out-py-approx", PY_SOURCE, PY_APPROXIMATE, 2);
+    let before = std::fs::read_to_string(dir.join(harness::CASES)).unwrap();
+
+    let checks = gate_seeded(&dir, 50, Some(SEED));
+    let (behavior, _) = check(&checks, "behavior").unwrap_or_else(|| panic!("{checks:?}"));
+    assert!(behavior, "every recorded case matches: {checks:?}");
+    let (held_out, detail) = check(&checks, "held-out").expect("a held-out check");
+    assert!(!held_out, "the port differs on other inputs: {detail}");
+    assert!(detail.contains(&format!("seed {SEED}")), "{detail}");
+    assert!(detail.contains("shortest: sum3("), "{detail}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(harness::CASES)).unwrap(),
+        before,
+        "the held-out inputs are not kept in the recording"
+    );
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn a_correct_python_port_passes_the_held_out_check_with_float_arguments() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py("held-out-py-correct", PY_SOURCE, PY_CORRECT, 8);
+    let cases = std::fs::read_to_string(dir.join(harness::CASES)).unwrap();
+    assert!(cases.contains("\"kwargs\""), "keyword-only cases: {cases}");
+
+    let outcome = rust_anything::fuzz::held_out(&rust_anything::fuzz::HeldOutOptions {
+        crate_dir: &dir,
+        cases: 50,
+        seed: Some(SEED),
+        node_args: &[],
+    })
+    .unwrap();
+    assert_eq!(
+        (outcome.fresh_failed, outcome.perturbed_failed),
+        (0, 0),
+        "{:?}",
+        outcome.mismatches
+    );
+    assert!(outcome.fresh >= 2, "both functions were drawn: {outcome:?}");
+    assert!(outcome.perturbed > 0, "{outcome:?}");
+
+    let checks = gate_seeded(&dir, 50, Some(SEED));
+    let (passed, detail) = check(&checks, "held-out").unwrap_or_else(|| panic!("{checks:?}"));
+    assert!(passed, "a correct port passes: {detail}");
+    assert!(
+        detail.contains(" fresh and ") && detail.contains(" perturbed inputs match"),
+        "{detail}"
+    );
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn an_all_keyword_python_function_gets_perturbed_held_out_inputs() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py(
+        "held-out-py-all-keyword",
+        "def tag(*, text: str, suffix: str = \"!\") -> str:\n    return text + suffix\n",
+        "pub fn tag(text: String, suffix: String) -> Result<String, String> {\n    Ok(format!(\"{text}{suffix}\"))\n}\n",
+        8,
+    );
+    let before = std::fs::read(dir.join(harness::CASES)).unwrap();
+    let outcome = rust_anything::fuzz::held_out(&rust_anything::fuzz::HeldOutOptions {
+        crate_dir: &dir,
+        cases: 50,
+        seed: Some(SEED),
+        node_args: &[],
+    })
+    .unwrap();
+    assert!(outcome.perturbed > 0, "{outcome:?}");
+    assert_eq!(
+        (outcome.fresh_failed, outcome.perturbed_failed),
+        (0, 0),
+        "{outcome:?}"
+    );
+    assert_eq!(std::fs::read(dir.join(harness::CASES)).unwrap(), before);
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn a_language_whose_ports_nobody_has_run_skips_the_check_and_says_why() {
+    let repo = std::env::temp_dir().join(format!(
+        "rust-anything-held-out-skip-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&repo);
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::write(
@@ -255,13 +405,15 @@ fn a_python_unit_skips_the_check_and_says_why() {
     })
     .unwrap();
     let manifest = bridge::Manifest::load(&dir).unwrap();
-    let why = rust_anything::fuzz::unsupported(manifest.language, manifest.kind)
-        .expect("Python is not tested");
-    assert!(
-        why.contains("only tested for TypeScript/JavaScript"),
-        "{why}"
+    assert_eq!(
+        rust_anything::fuzz::unsupported(manifest.language, manifest.kind),
+        None,
+        "a Python PyO3 port is run end to end, so it no longer skips"
     );
+    let why = rust_anything::fuzz::unsupported(manifest.language, Kind::Ffi)
+        .expect("a JSON dispatcher has not been run end to end");
     assert!(why.contains("Python"), "{why}");
+    assert!(why.contains("JSON dispatcher"), "{why}");
     std::fs::remove_dir_all(&repo).unwrap();
 }
 
@@ -339,6 +491,125 @@ fn a_run_with_nothing_new_to_try_passes_and_says_so() {
     assert!(
         detail.contains("only the recorded cases were checked"),
         "{detail}"
+    );
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+const PY_ADD: &str = "def add(a: int, b: int) -> int:\n    return a + b\n";
+
+/// What the user decided: `i64` is enough for the real inputs, so the port wraps above it.
+const PY_ADD_I64: &str = "pub fn add(a: i64, b: i64) -> Result<i64, String> {\n    \
+                          Ok(a.wrapping_add(b))\n}\n";
+
+fn held_out_seeds(
+    dir: &Path,
+    seeds: std::ops::RangeInclusive<u64>,
+) -> Vec<rust_anything::fuzz::HeldOutOutcome> {
+    seeds
+        .map(|seed| {
+            rust_anything::fuzz::held_out(&rust_anything::fuzz::HeldOutOptions {
+                crate_dir: dir,
+                cases: 50,
+                seed: Some(seed),
+                node_args: &[],
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn an_int_beyond_i64_entry_keeps_held_out_draws_that_overflow_from_failing_gate() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py("held-out-py-int-beyond", PY_ADD, PY_ADD_I64, 2);
+    let known = dir.join(rust_anything::recording::KNOWN_DIFFS);
+    let before = std::fs::read(dir.join(harness::CASES)).unwrap();
+
+    let without = held_out_seeds(&dir, 1..=5);
+    assert!(
+        without.iter().all(|o| o.failed() > 0),
+        "every draw reaches an int beyond i64 without an entry: {without:?}"
+    );
+
+    std::fs::write(
+        &known,
+        "{\"fn\": \"add\", \"when\": \"int-beyond-i64\", \"reason\": \"i64 is enough for the real inputs\"}\n",
+    )
+    .unwrap();
+    let with = held_out_seeds(&dir, 1..=5);
+    for o in &with {
+        assert_eq!(o.failed(), 0, "{:?}", o.mismatches);
+        assert!(o.accepted > 0, "{o:?}");
+    }
+
+    let checks = gate_seeded(&dir, 50, Some(SEED));
+    let (passed, detail) = check(&checks, "held-out").unwrap_or_else(|| panic!("{checks:?}"));
+    assert!(passed, "{detail}");
+    let accepted: usize = detail
+        .split(" accepted as known differences")
+        .next()
+        .and_then(|head| head.rsplit(", ").next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("the line says how many were accepted: {detail}"));
+    let counted = |after: &str, before: &str| -> usize {
+        let tail = detail
+            .split(after)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{detail}"));
+        tail.split(before)
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{detail}"))
+    };
+    let (fresh, perturbed) = (
+        detail
+            .split(" fresh")
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap(),
+        counted(" fresh and ", " perturbed"),
+    );
+    let matched = counted("perturbed inputs, ", " match the original");
+    assert!(accepted > 0, "{detail}");
+    assert_eq!(
+        matched + accepted,
+        fresh + perturbed,
+        "accepted inputs are not matches: {detail}"
+    );
+    assert!(
+        detail.contains("accepted as known differences in known-diffs.jsonl"),
+        "{detail}"
+    );
+    assert_eq!(std::fs::read(dir.join(harness::CASES)).unwrap(), before);
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn an_int_beyond_i64_entry_does_not_hide_a_wrong_port_where_the_result_fits() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py(
+        "held-out-py-int-beyond-wrong",
+        PY_ADD,
+        "pub fn add(a: i64, b: i64) -> Result<i64, String> {\n    if a > 1 && b > 1 {\n        \
+         Ok(a.wrapping_add(b).wrapping_sub(1))\n    } else {\n        Ok(a.wrapping_add(b))\n    }\n}\n",
+        2,
+    );
+    std::fs::write(
+        dir.join(rust_anything::recording::KNOWN_DIFFS),
+        "{\"fn\": \"add\", \"when\": \"int-beyond-i64\", \"reason\": \"i64 is enough for the real inputs\"}\n",
+    )
+    .unwrap();
+    let outcomes = held_out_seeds(&dir, 1..=3);
+    assert!(
+        outcomes.iter().all(|o| o.failed() > 0),
+        "a wrong sum that fits in i64 still fails: {outcomes:?}"
     );
     std::fs::remove_dir_all(&repo).unwrap();
 }

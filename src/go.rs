@@ -442,12 +442,18 @@ pub fn go(opts: &Options) -> Result<Outcome> {
     let stale = crate::recording::stale(&crate_dir, &manifest);
     let facts;
     if !cases.is_file() || stale.is_some() {
+        let mut _run_inputs = crate::from_tests::RunInputsGuard::new(&crate_dir);
         let mut captured_calls = 0;
         let captured = match manifest.language {
             Lang::Ts | Lang::Python => {
                 let c = crate::from_tests::capture(&crate_dir, opts.command)?;
+                _run_inputs.track(&c.inputs);
+                crate::from_tests::publish_test_inputs(&crate_dir, &c.inputs)?;
                 captured_calls = c.per_function.values().sum();
                 say(&mut steps, captured_line(captured_calls));
+                if let Some(notice) = c.capped_notice() {
+                    say(&mut steps, notice);
+                }
                 (captured_calls > 0).then_some(c.inputs)
             }
             _ => {
@@ -527,7 +533,7 @@ pub fn go(opts: &Options) -> Result<Outcome> {
                  the workload, edge cases), or a higher `--count`, then run the same `go` again. \
                  `--min-cases` lowers the bar when the function has few possible inputs.",
                 pick.function,
-                crate_dir.display(),
+                crate::app::cli_path(&crate_dir),
                 pick.function
             ),
         });
@@ -685,7 +691,7 @@ pub fn go(opts: &Options) -> Result<Outcome> {
                     .map(|f| f.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", "),
-                crate_dir.display()
+                crate::app::cli_path(&crate_dir)
             ),
         );
         outcome(
@@ -696,7 +702,7 @@ pub fn go(opts: &Options) -> Result<Outcome> {
             Vec::new(),
             format!(
                 "Measure it: `rust-anything report {}` writes REPORT.md and card.svg.",
-                crate_dir.display()
+                crate::app::cli_path(&crate_dir)
             ),
         )
     } else {
@@ -709,7 +715,7 @@ pub fn go(opts: &Options) -> Result<Outcome> {
             format!(
                 "Every case matches and gate passes. Switch it in with the shadow module \
                  (`rust-anything shadow {}`), then `rust-anything report` it.",
-                crate_dir.display()
+                crate::app::cli_path(&crate_dir)
             ),
         )
     };

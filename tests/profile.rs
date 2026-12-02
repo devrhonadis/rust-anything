@@ -126,7 +126,7 @@ fn profile_node_workload_finds_hot_function() {
     )
     .unwrap();
     std::fs::write(
-        tmp.path().join("lib.js"),
+        tmp.path().join("$lib.js"),
         r#"export function lev(a, b) {
   const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -145,7 +145,7 @@ fn profile_node_workload_finds_hot_function() {
     .unwrap();
     std::fs::write(
         tmp.path().join("app.js"),
-        r#"import { lev } from "./lib.js";
+        r#"import { lev } from "./$lib.js";
 
 let total = 0;
 for (let i = 0; i < 80000; i++) {
@@ -164,13 +164,18 @@ if (total !== 240000) throw new Error(`unexpected ${total}`);
     let lev = report
         .hot
         .iter()
-        .find(|h| h.name == "lev" && h.file.ends_with("lib.js"))
-        .unwrap_or_else(|| panic!("expected `lev` in `lib.js`, got: {:?}", report.hot));
+        .find(|h| h.name == "lev" && h.file.ends_with("$lib.js"))
+        .unwrap_or_else(|| panic!("expected `lev` in `$lib.js`, got: {:?}", report.hot));
     assert!(lev.total_ms > 0.0);
     let md = profile::markdown(&report);
+    let id = if cfg!(windows) && std::env::var_os("MSYSTEM").is_none() {
+        r#"$"lib.js""#
+    } else {
+        "'$lib.js'"
+    };
     assert!(
-        md.contains("rust-anything bridge"),
-        "expected bridge command in markdown:\n{md}"
+        md.contains("rust-anything bridge") && md.contains(&format!(" {id}`")),
+        "{md}"
     );
 }
 

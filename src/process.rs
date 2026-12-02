@@ -642,6 +642,47 @@ pub fn sandbox_ready() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    struct KillOnDrop(u32);
+
+    #[cfg(unix)]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &self.0.to_string()])
+                .status();
+        }
+    }
+
+    #[cfg(unix)]
+    fn pid_alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    fn wait_until_gone(pid: u32) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            if !pid_alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !pid_alive(pid)
+    }
+
+    #[cfg(unix)]
+    fn descendant_pid(stdout: &str) -> u32 {
+        stdout
+            .lines()
+            .find_map(|line| line.trim().parse::<u32>().ok())
+            .unwrap_or_else(|| panic!("the descendant's pid was not printed: {stdout}"))
+    }
+
     use super::*;
 
     #[test]
@@ -704,17 +745,19 @@ mod tests {
     fn a_descendant_holding_the_pipes_does_not_outlast_the_limit() {
         let start = Instant::now();
         let out = output(
-            Command::new("sh").args(["-c", "sleep 30 & echo hi"]),
+            Command::new("sh").args(["-c", "sleep 30 & echo $!"]),
             Duration::from_millis(500),
         )
         .unwrap();
+        let pid = descendant_pid(&out.stdout_text());
+        let _reap = KillOnDrop(pid);
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "{:?}",
             start.elapsed()
         );
         assert!(out.success());
-        assert_eq!(out.stdout_text(), "hi\n");
+        assert!(wait_until_gone(pid), "descendant {pid} is still running");
     }
 
     #[cfg(unix)]
@@ -722,16 +765,18 @@ mod tests {
     fn a_descendant_holding_the_pipes_is_stopped_soon_after_the_program_exits() {
         let start = Instant::now();
         let out = output(
-            Command::new("sh").args(["-c", "sleep 30 & echo hi"]),
+            Command::new("sh").args(["-c", "sleep 30 & echo $!"]),
             Duration::from_secs(60),
         )
         .unwrap();
+        let pid = descendant_pid(&out.stdout_text());
+        let _reap = KillOnDrop(pid);
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "{:?}",
             start.elapsed()
         );
-        assert_eq!(out.stdout_text(), "hi\n");
+        assert!(wait_until_gone(pid), "descendant {pid} is still running");
     }
 
     #[cfg(unix)]
@@ -751,14 +796,17 @@ mod tests {
             cancel();
         });
         let start = Instant::now();
-        let sh = format!("touch '{}'; sleep 30", started.display());
-        let status = status(
+        let sh = format!("sleep 30 & echo $!; touch '{}'; wait", started.display());
+        let out = output(
             Command::new("sh").args(["-c", &sh]),
             Duration::from_secs(60),
         )
         .unwrap();
+        let pid = descendant_pid(&out.stdout_text());
+        let _reap = KillOnDrop(pid);
         canceller.join().unwrap();
-        assert!(!status.success());
+        assert!(!out.success());
+        assert!(wait_until_gone(pid), "descendant {pid} is still running");
         assert!(
             start.elapsed() < Duration::from_secs(10),
             "{:?}",

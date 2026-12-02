@@ -29,8 +29,12 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
     let output = cmd
         .output()
         .map_err(|e| crate::process::spawn_error(cmd, what, e))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    succeeded(what, output.status, &output.stderr)
+}
+
+fn succeeded(what: &str, status: ExitStatus, stderr: &[u8]) -> Result<()> {
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(stderr);
         let tail: Vec<&str> = stderr
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -38,8 +42,7 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
             .take(30)
             .collect();
         bail!(
-            "{what} failed ({}):\n{}",
-            output.status,
+            "{what} failed ({status}):\n{}",
             tail.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
     }
@@ -459,7 +462,7 @@ pub fn diff(crate_dir: &Path, m: &Manifest) -> Result<DiffOutcome> {
         bail!(
             "no built library in {} (run `rust-anything build {}` first)",
             swift_dir(crate_dir).display(),
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         );
     }
     let cases: Vec<Value> = std::fs::read_to_string(&path)?
@@ -501,11 +504,64 @@ pub fn diff(crate_dir: &Path, m: &Manifest) -> Result<DiffOutcome> {
     Ok(outcome)
 }
 
-pub fn bench(_crate_dir: &Path, _m: &Manifest, _min_ms: u64) -> Result<Vec<BenchRow>> {
-    bail!(
-        "`bench` does not time Swift units yet; `diff` checks them. Time the wrapper in your own \
-         Swift benchmark (each call crosses as JSON)"
-    )
+pub fn bench(crate_dir: &Path, m: &Manifest, min_ms: u64) -> Result<Vec<BenchRow>> {
+    // Two runs of the same driver: once against the original, once through the Rust library, as the
+    // C# and PHP harnesses do. The driver's third argument puts it in bench mode and names how long
+    // to keep calling for (issue #1052).
+    let path = crate_dir.join(CASES);
+    if !path.exists() {
+        bail!(
+            "no {CASES} in {} (run `rust-anything record` first)",
+            crate_dir.display()
+        );
+    }
+    // The driver reads one JSON array, while `cases.jsonl` holds one case per line. A case the
+    // original trapped on cannot be timed: the trap ends the whole process, which is why `diff`
+    // restarts the driver after one (review of #1052).
+    let cases: Vec<serde_json::Value> = std::fs::read_to_string(&path)?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(crate::harness::parse_deep)
+        .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
+    let cases: Vec<serde_json::Value> = cases
+        .into_iter()
+        .filter(|c| c["error_type"].as_str() != Some("trap"))
+        .collect();
+    let work = crate_dir.join(WORK_DIR);
+    std::fs::create_dir_all(&work)?;
+    let inputs = work.join("bench-cases.json");
+    std::fs::write(&inputs, serde_json::to_string(&cases)?)?;
+    let inputs = inputs.to_string_lossy().to_string();
+    // One `min_ms` per function, plus room for the start and the JSON parse.
+    let functions = cases
+        .iter()
+        .filter_map(|c| c["fn"].as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .len() as u64;
+    let timeout = std::time::Duration::from_millis(
+        min_ms.saturating_mul(functions + 1).saturating_add(30_000),
+    );
+    let mut timings = Vec::new();
+    for rust in [false, true] {
+        let driver = prepare(crate_dir, m, rust)?;
+        let out = work.join(if rust {
+            "bench-rust.json"
+        } else {
+            "bench-original.json"
+        });
+        let mut cmd = Command::new(&driver.exe);
+        cmd.arg(&inputs).arg(&out).arg(min_ms.to_string());
+        let _scratch = crate::harness::scratch_cwd(&mut cmd)?;
+        let output = crate::process::output(&mut cmd, timeout)?;
+        succeeded("Swift driver (bench)", output.status, &output.stderr)?;
+        timings.push(serde_json::from_str::<serde_json::Value>(
+            &std::fs::read_to_string(&out)?,
+        )?);
+    }
+    let (Some(original), Some(rust)) = (timings[0].as_object(), timings[1].as_object()) else {
+        bail!("the Swift bench wrote something that is not a JSON object");
+    };
+    Ok(crate::harness::bench_rows(m, original, rust))
 }
 
 #[cfg(test)]
@@ -578,6 +634,7 @@ mod tests {
             allocator: Default::default(),
             float_tolerance: None,
             ignore_key_order: false,
+            messages: false,
             end_state: None,
         };
         let crate_dir = root.join("rust/geo-rs");

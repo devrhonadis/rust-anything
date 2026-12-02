@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rust_anything::bridge::{self, Kind, Manifest};
+use rust_anything::codegen_php;
 use rust_anything::harness::{self, DiffOptions, RecordOptions};
 use rust_anything::shadow;
 use rust_anything::walk::Canonical;
@@ -212,6 +213,75 @@ fn record_rejects_a_device_on_host_before_saving_settings() {
         "{stderr}"
     );
     assert_eq!(before, after, "record changed the manifest");
+}
+
+/// #1050: after its summary, `record` points functions that decode a parameter at real inputs.
+#[test]
+fn record_points_a_decoded_parameter_at_inputs() {
+    if !common::have("node") {
+        return;
+    }
+    let repo = std::env::temp_dir().join(format!("rust-anything-decoded-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(
+        repo.join("package.json"),
+        r#"{ "name": "decoded", "private": true, "type": "module" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("src/payload.ts"),
+        "export function payloadDate(raw: string): string | null {\n  \
+         try {\n    \
+         const at = JSON.parse(Buffer.from(raw, \"base64url\").toString(\"utf8\")).at;\n    \
+         const ms = Date.parse(at);\n    \
+         return Number.isFinite(ms) ? new Date(ms).toISOString() : null;\n  \
+         } catch { return null; }\n}\n\
+         export function build(at: string): string {\n  return JSON.stringify({ at })\n}\n",
+    )
+    .unwrap();
+    let dir = repo.join("rust/unit");
+    bridge::bridge(&bridge::Options {
+        root: &repo,
+        unit: "src/payload.ts",
+        kind: Some(Kind::Napi),
+        out: Some(dir.clone()),
+        name: Some("decoded-rs".into()),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rust-anything"))
+        .arg("record")
+        .arg(&dir)
+        .args(["--count", "5"])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&repo).unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.contains("Decoded inside"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Decoded inside: payloadDate (`raw`): generated strings may miss cases that depend \
+             on the decoded content. Record real payloads with `--inputs`."
+        ],
+        "{stdout}"
+    );
+    let summary = stdout.find("Recorded ").unwrap();
+    assert!(stdout.find(lines[0]).unwrap() > summary, "{stdout}");
 }
 
 #[test]
@@ -3472,11 +3542,12 @@ fn php_functions_bridge_record_and_diff() {
     );
     let refused = shadow::shadow(&dir, None).unwrap_err().to_string();
     assert!(refused.contains("cannot redefine a function"), "{refused}");
+    let statics_dir = dir.join("statics");
     let statics = bridge::bridge(&bridge::Options {
         root: &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/php"),
         unit: "src/Text/Slug.php",
         kind: None,
-        out: Some(dir.with_extension("statics")),
+        out: Some(statics_dir.clone()),
         name: None,
         force: false,
         keep: Vec::new(),
@@ -3485,9 +3556,28 @@ fn php_functions_bridge_record_and_diff() {
         as_json: Vec::new(),
         allocator: Default::default(),
     })
-    .unwrap_err()
-    .to_string();
-    assert!(statics.contains("a static method"), "{statics}");
+    .unwrap();
+    assert_eq!(statics.kind, Kind::Ffi);
+    let statics_manifest = Manifest::load(&statics_dir).unwrap();
+    let statics_wrapper =
+        std::fs::read_to_string(statics_dir.join(codegen_php::wrapper_path(&statics_manifest)))
+            .unwrap();
+    assert!(
+        statics_wrapper.contains("namespace Acme\\Textkit\\Text {"),
+        "{statics_wrapper}"
+    );
+    assert!(
+        statics_wrapper.contains("final class Slug"),
+        "{statics_wrapper}"
+    );
+    assert!(
+        statics_wrapper.contains("public static function slugify(string $text, string $sep = '-')"),
+        "{statics_wrapper}"
+    );
+    assert!(
+        statics_wrapper.contains("public static function truncate(string $text, int $max)"),
+        "{statics_wrapper}"
+    );
     if !common::have_with(
         "php",
         &[
@@ -3613,6 +3703,301 @@ fn php_functions_bridge_record_and_diff() {
         diff.mismatches
     );
     assert!(diff.passed > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn php_static_methods_bridge_record_and_diff() {
+    if !common::have_with(
+        "php",
+        &[
+            "-d",
+            "ffi.enable=1",
+            "-r",
+            "exit(class_exists('FFI') ? 0 : 1);",
+        ],
+        "is missing or has no FFI extension",
+    ) {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/php-static");
+    let dir = std::env::temp_dir().join(format!("rust-anything-php-static-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let outcome = bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "src/",
+        kind: None,
+        out: Some(dir.clone()),
+        name: Some("static-text-rs".into()),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    assert_eq!(outcome.kind, Kind::Ffi);
+    let manifest = Manifest::load(&dir).unwrap();
+    let kept: Vec<(&str, &str)> = manifest
+        .js_only
+        .iter()
+        .map(|j| (j.name.as_str(), j.reason.as_str()))
+        .collect();
+    assert_eq!(kept.len(), 6, "{kept:?}");
+    assert!(
+        kept.contains(&(
+            "cap",
+            "`Consts` has public constants, so its static methods stay in PHP"
+        )),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&(
+            "twice",
+            "`Blend` also has instance methods, so its static methods stay in PHP"
+        )),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&(
+            "bounded",
+            "`Defined` is in a file with top-level code (a constant, a require or a side effect), \
+             so the wrapper cannot replace the file"
+        )),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&(
+            "one",
+            "`StaticHelper` shares its file with another declaration, so the wrapper cannot \
+             replace the file"
+        )),
+        "{kept:?}"
+    );
+    assert!(
+        kept.contains(&(
+            "reset",
+            "returns nothing: the recording only compares return values, so a port that does \
+             nothing would pass"
+        )),
+        "{kept:?}"
+    );
+    assert!(
+        kept.iter().any(|(name, reason)| *name == "size"
+            && reason.contains("`Voided` has a method that stays in PHP")
+            && reason.contains("`reset`: returns nothing")),
+        "{kept:?}"
+    );
+    let port = std::fs::read_to_string(dir.join("src/port.rs")).unwrap();
+    for signature in [
+        "pub fn count(text: String) -> Result<i64, String>",
+        "pub fn clamp(value: i64, lo: i64, hi: i64) -> Result<i64, String>",
+    ] {
+        assert!(port.contains(signature), "{signature}\n{port}");
+    }
+    assert!(!port.contains("pub fn size"), "{port}");
+    assert!(!port.contains("pub fn reset"), "{port}");
+    assert!(!port.contains("pub fn bounded"), "{port}");
+    assert!(!port.contains("pub fn one"), "{port}");
+    let wrapper = std::fs::read_to_string(dir.join(codegen_php::wrapper_path(&manifest))).unwrap();
+    for expected in [
+        "namespace Acme\\StaticText {",
+        "final class Words",
+        "public static function count(string $text)",
+        "public static function clamp(int $value, int $lo = 0, int $hi = 10)",
+        "\\RustAnything\\NativeStaticTextRs::call('count', [$text]);",
+    ] {
+        assert!(wrapper.contains(expected), "{expected}\n{wrapper}");
+    }
+    assert!(!wrapper.contains("class Blend"), "{wrapper}");
+    assert!(!wrapper.contains("class Consts"), "{wrapper}");
+    assert!(!wrapper.contains("class Voided"), "{wrapper}");
+    assert!(!wrapper.contains("class Defined"), "{wrapper}");
+    assert!(!wrapper.contains("class StaticHelper"), "{wrapper}");
+    assert!(!wrapper.contains("class InstanceHelper"), "{wrapper}");
+    let lint = Command::new("php")
+        .arg("-l")
+        .arg(dir.join(codegen_php::wrapper_path(&manifest)))
+        .output()
+        .unwrap();
+    assert!(
+        lint.status.success(),
+        "invalid wrapper: {}",
+        String::from_utf8_lossy(&lint.stderr)
+    );
+
+    let inputs = dir.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"fn\": \"count\", \"args\": [\"hello\"]}\n\
+         {\"fn\": \"clamp\", \"args\": [42, {\"$undefined\": true}, 50]}\n\
+         {\"fn\": \"clamp\", \"args\": [5, 10, 0]}\n",
+    )
+    .unwrap();
+    let recorded = harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 30,
+        inputs: Some(&inputs),
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    assert!(recorded.cases > 0, "{recorded:?}");
+    assert!(recorded.errors > 0, "{recorded:?}");
+    let cases = std::fs::read_to_string(dir.join("cases.jsonl"))
+        .unwrap()
+        .replace(r#","post":true"#, "");
+    assert!(
+        cases.contains("{\"fn\":\"clamp\",\"args\":[42,{\"$undefined\":true},50],\"ok\":42}"),
+        "the default applies to an omitted middle argument: {cases}"
+    );
+    assert!(
+        cases.contains("\"error_type\":\"InvalidArgumentException\""),
+        "{cases}"
+    );
+
+    let mut port = port;
+    for (name, body) in [
+        ("count", "Ok(text.len() as i64)"),
+        (
+            "clamp",
+            "if lo > hi { return Err(\"InvalidArgumentException: lo is above hi\".into()); } \
+             Ok(lo.max(hi.min(value)))",
+        ),
+    ] {
+        let stub = format!("unimplemented!(\"port `{name}` from src/Words.php\")");
+        assert!(port.contains(&stub), "{stub}");
+        port = port.replace(&stub, body);
+    }
+    std::fs::write(dir.join("src/port.rs"), port).unwrap();
+    harness::build(&dir).unwrap();
+    let diff = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        float_tolerance: None,
+        node_args: &[],
+    })
+    .unwrap();
+    assert_eq!(diff.failed, 0, "{:?}", diff.mismatches);
+    assert!(diff.passed > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn php_static_methods_with_same_name_bridge_record_and_diff() {
+    if !common::have_with(
+        "php",
+        &[
+            "-d",
+            "ffi.enable=1",
+            "-r",
+            "exit(class_exists('FFI') ? 0 : 1);",
+        ],
+        "is missing or has no FFI extension",
+    ) {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/php-static-clash");
+    let dir = std::env::temp_dir().join(format!(
+        "rust-anything-php-static-clash-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let outcome = bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "src/",
+        kind: None,
+        out: Some(dir.clone()),
+        name: Some("clash-rs".into()),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    assert_eq!(outcome.kind, Kind::Ffi);
+    assert_eq!(outcome.exports, ["Arr::length", "Str::length"]);
+
+    let inputs = dir.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"fn\": \"Str::length\", \"args\": [\"hello world\"]}\n\
+         {\"fn\": \"Arr::length\", \"args\": [\"hello world\"]}\n",
+    )
+    .unwrap();
+    let recorded = harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 10,
+        inputs: Some(&inputs),
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    assert!(recorded.cases > 0, "{recorded:?}");
+    let cases = std::fs::read_to_string(dir.join("cases.jsonl"))
+        .unwrap()
+        .replace(r#","post":true"#, "");
+    assert!(
+        cases.contains("{\"fn\":\"Str::length\",\"args\":[\"hello world\"],\"ok\":11}"),
+        "{cases}"
+    );
+    assert!(
+        cases.contains("{\"fn\":\"Arr::length\",\"args\":[\"hello world\"],\"ok\":2}"),
+        "{cases}"
+    );
+
+    let port_template = std::fs::read_to_string(dir.join("src/port.rs")).unwrap();
+    let str_stub = "unimplemented!(\"port `Str::length` from src/Str.php\")";
+    let arr_stub = "unimplemented!(\"port `Arr::length` from src/Arr.php\")";
+    assert!(port_template.contains(str_stub), "{port_template}");
+    assert!(port_template.contains(arr_stub), "{port_template}");
+    let write_port = |str_body: &str, arr_body: &str| {
+        let port = port_template
+            .replace(str_stub, str_body)
+            .replace(arr_stub, arr_body);
+        std::fs::write(dir.join("src/port.rs"), port).unwrap();
+    };
+
+    // Correct bodies pass.
+    write_port(
+        "Ok(s.len() as i64)",
+        "Ok(s.split(' ').filter(|w| !w.is_empty()).count() as i64)",
+    );
+    harness::build(&dir).unwrap();
+    let diff = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        float_tolerance: None,
+        node_args: &[],
+    })
+    .unwrap();
+    assert_eq!(diff.failed, 0, "{:?}", diff.mismatches);
+    assert!(diff.passed > 0);
+
+    // Swapped bodies fail.
+    write_port(
+        "Ok(s.split(' ').filter(|w| !w.is_empty()).count() as i64)",
+        "Ok(s.len() as i64)",
+    );
+    harness::build(&dir).unwrap();
+    let swapped = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        float_tolerance: None,
+        node_args: &[],
+    })
+    .unwrap();
+    assert!(swapped.failed > 0, "expected swapped bodies to fail");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -4111,4 +4496,139 @@ fn go_lets_its_agent_run_diff_while_it_holds_the_recording() {
         matches!(json["stage"].as_str(), Some("on" | "slower")),
         "{json}"
     );
+}
+
+#[test]
+fn csharp_value_tuples_bridge_record_and_diff() {
+    // Issue #1048: a value tuple crosses as a JSON array, not as `{"Item1": …}`.
+    let root =
+        std::env::temp_dir().join(format!("rust-anything-csharp-tuple-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("tuple.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Tuple.cs"),
+        "public static class Measure\n{\n    \
+         public static (int Count, int Width) Sizes(string s) { return (s.Length, s.Length * 2); }\n    \
+         public static double Area((double W, double H) box) { return box.W * box.H; }\n    \
+         public static (int, string) Pair(int n) { return (n, \"n\" + n); }\n}\n",
+    )
+    .unwrap();
+    let dir = root.join("port");
+    bridge::bridge(&bridge::Options {
+        root: &root,
+        unit: "Tuple.cs",
+        kind: None,
+        out: Some(dir.clone()),
+        name: Some("tuple-rs".into()),
+        force: false,
+        keep: Vec::new(),
+        lang: None,
+        batch: Vec::new(),
+        as_json: Vec::new(),
+        allocator: Default::default(),
+    })
+    .unwrap();
+    let port = std::fs::read_to_string(dir.join("src/port.rs")).unwrap();
+    for signature in [
+        "pub fn sizes(s: String) -> Result<serde_json::Value, String>",
+        "pub fn pair(n: i64) -> Result<serde_json::Value, String>",
+        "pub fn area(r#box: serde_json::Value) -> Result<f64, String>",
+    ] {
+        assert!(port.contains(signature), "{signature}\n{port}");
+    }
+    let wrapper = std::fs::read_to_string(dir.join("cs/TupleRs.cs")).unwrap();
+    assert!(wrapper.contains("RATupleConverterFactory"), "{wrapper}");
+    assert!(
+        wrapper.contains("ITuple"),
+        "the converter reads tuples by interface"
+    );
+
+    if !common::have("dotnet") {
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    std::fs::write(
+        dir.join("src/port.rs"),
+        "pub fn sizes(s: String) -> Result<serde_json::Value, String> {\n    \
+         let n = s.encode_utf16().count() as i64;\n    Ok(serde_json::json!([n, n * 2]))\n}\n\n\
+         pub fn area(r#box: serde_json::Value) -> Result<f64, String> {\n    \
+         Ok(r#box[0].as_f64().unwrap_or(0.0) * r#box[1].as_f64().unwrap_or(0.0))\n}\n\n\
+         pub fn pair(n: i64) -> Result<serde_json::Value, String> {\n    \
+         Ok(serde_json::json!([n, format!(\"n{n}\")]))\n}\n",
+    )
+    .unwrap();
+    // Explicit inputs for the parameter direction: generated ones need not reach `Area`, whose
+    // argument is a tuple.
+    let inputs = dir.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"fn\":\"Area\",\"args\":[[2.5, 4]]}\n\
+         {\"fn\":\"Area\",\"args\":[[0, 0]]}\n\
+         {\"fn\":\"Area\",\"args\":[[3]]}\n\
+         {\"fn\":\"Area\",\"args\":[[1, 2, 3]]}\n\
+         {\"fn\":\"Area\",\"args\":[{\"W\":1,\"H\":2}]}\n\
+         {\"fn\":\"Pair\",\"args\":[7]}\n\
+         {\"fn\":\"Sizes\",\"args\":[\"hi\"]}\n",
+    )
+    .unwrap();
+    let recorded = harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 40,
+        inputs: Some(&inputs),
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    assert!(recorded.cases > 20, "{recorded:?}");
+    let cases = std::fs::read_to_string(dir.join("cases.jsonl")).unwrap();
+    // The parameter direction: a tuple went in as an array and came back as its area.
+    assert!(
+        cases.lines().any(|l| l.starts_with("{\"fn\":\"Area\"")
+            && l.contains("\"args\":[[2.5,4]]")
+            && l.contains("\"ok\":10")),
+        "{cases}"
+    );
+    // An array of the wrong length, or an object, is not a tuple: it is not padded or cut to fit.
+    for args in ["[[3]]", "[[1,2,3]]", "[{\"W\":1,\"H\":2}]"] {
+        assert!(
+            !cases.contains(&format!("\"args\":{args}")),
+            "{args}: {cases}"
+        );
+    }
+    // A named and an unnamed tuple both record as arrays of their values.
+    assert!(
+        cases
+            .lines()
+            .any(|l| l.starts_with("{\"fn\":\"Sizes\"") && l.contains("\"ok\":[")),
+        "{cases}"
+    );
+    assert!(
+        cases
+            .lines()
+            .any(|l| l.starts_with("{\"fn\":\"Pair\"") && l.contains("\"ok\":[")),
+        "{cases}"
+    );
+    assert!(
+        !cases.contains("Item1"),
+        "the element names are not data: {cases}"
+    );
+
+    harness::build(&dir).unwrap();
+    let outcome = harness::diff(&DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        float_tolerance: None,
+        node_args: &[],
+    })
+    .unwrap();
+    assert_eq!(outcome.failed, 0, "{:?}", outcome.mismatches);
+    let _ = std::fs::remove_dir_all(&root);
 }

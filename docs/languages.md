@@ -10,7 +10,7 @@
 | <img src="https://rustanything.ai/langs/ruby.svg" width="16" height="16" alt=""> Ruby | file or folder of module functions | a magnus extension under the original modules | a generated Ruby driver |
 | <img src="https://rustanything.ai/langs/java.svg" width="16" height="16" alt=""> Java | package of `public static` methods | typed JNI and a generated binary wire, in wrapper classes with the original methods | a generated reflection driver |
 | <img src="https://rustanything.ai/langs/kotlin.svg" width="16" height="16" alt=""> Kotlin | Gradle module of top-level functions and `@JvmStatic` methods | the Java bridge: typed JNI in Java wrapper classes calling the compiled Kotlin statics | a generated reflection driver, with the Kotlin sources compiled by `kotlinc` |
-| <img src="https://rustanything.ai/langs/php.svg" width="16" height="16" alt=""> PHP | file or folder of top-level functions (`public static` methods stay in PHP) | a JSON dispatcher over `ext-ffi`, in a file that redeclares the functions with the original parameters | a generated PHP driver; whole apps with `app record`, `app replay` and the front door, for CLIs and servers (`php -S`) |
+| <img src="https://rustanything.ai/langs/php.svg" width="16" height="16" alt=""> PHP | file or folder of top-level functions and `final` classes whose public members are all static methods | a JSON dispatcher over `ext-ffi`, in a file that redeclares the functions and static methods with the original parameters | a generated PHP driver; whole apps with `app record`, `app replay` and the front door, for CLIs and servers (`php -S`) |
 | <img src="https://rustanything.ai/langs/powershell.svg" width="16" height="16" alt=""> PowerShell | `.psm1` module or `.ps1` script of functions with `param()` blocks (exported per `Export-ModuleMember`) | a JSON dispatcher over P/Invoke, declared at load time with Reflection.Emit, in a `.ps1` that redeclares each function with its original `param()` block | a generated `pwsh` driver (PowerShell 7.4+) |
 | <img src="https://rustanything.ai/langs/csharp.svg" width="16" height="16" alt=""> C# | file or folder of `public static` methods | a JSON dispatcher over P/Invoke, in `<namespace>.Rust` classes with the original methods | a generated reflection driver, compiled with the project's sources by `dotnet build`; whole apps with `app record`, `app replay` and the front door, for CLIs and ASP.NET servers (`dotnet <app>.dll`) |
 | Swift | file of top-level functions in a SwiftPM target or folder | a JSON dispatcher over the C ABI, in `swift/<Crate>.swift`, which redeclares each function with its labels, defaults and `throws` and imports a generated C module map | a generated `main.swift` driver, compiled by `swiftc` with the target's sources; a case that traps is recorded as a trap |
@@ -55,16 +55,18 @@ keep using the desktop JVM.
 For PHP, `analyze` plans a PHP app (Composer packages and PSR-4 autoloading, risks
 such as loose comparison and integer overflow into floats, Composer packages mapped to crates),
 and a PHP CLI or server can be recorded, replayed and put behind a Rust front door. A unit's
-top-level functions with scalar, string, list and assoc-array parameters are bridged through PHP's
+top-level functions with scalar, string, list and assoc-array parameters, and the public static
+methods of a `final` class whose public members are all static methods, are bridged through PHP's
 FFI extension (`php` with `ext-ffi`, on by default for the CLI): once `diff` passes, require the
 generated `php/<crate>.php` (the name is the crate with `-` written as `_`, so `foo-rs` is
 `php/foo_rs.php`) where the app required the original, and leave both files where they are: the
 wrapper loads its native library relative to its own folder, so moving it breaks the load. The wrapper
-declares each bridged function unconditionally, with no `function_exists` guard, so it replaces the
-original file rather than joining it. Whatever else that file holds cannot come along: classes,
-`public static` methods, functions the bridge keeps in PHP (a `callable` or `Closure` parameter, say),
-and top-level statements such as `define('FEATURE_ENABLED', true)` are not in the wrapper, and requiring
-both files redeclares the bridged functions. Keep those in a file that stays required.
+declares each bridged function or static method unconditionally, with no `function_exists` guard,
+so it replaces the original file rather than joining it. Whatever else that file holds cannot come
+along: a class the bridge keeps in PHP (an instance method, a non-final class or an unsupported
+default, say), functions the bridge keeps in PHP (a `callable` or `Closure` parameter, say), and
+top-level statements such as `define('FEATURE_ENABLED', true)` are not in the wrapper, and
+requiring both files redeclares the bridged functions. Keep those in a file that stays required.
 Each
 call crosses as JSON, about 1 µs, so `bench` shows small functions slower than PHP; there is no `shadow` for PHP yet
 ([issue #200](https://github.com/erkamyaman/rust-anything/issues/200)).

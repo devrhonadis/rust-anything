@@ -247,6 +247,8 @@ struct UnitBuild {
     workspace_deps: BTreeSet<String>,
     external_deps: BTreeSet<String>,
     unresolved: usize,
+    /// One note per parameter decoded inside an exported function (TS/JS).
+    decoded: Vec<String>,
     parse_errors: usize,
     /// The files that counted in `parse_errors`.
     parse_error_files: Vec<usize>,
@@ -726,6 +728,17 @@ fn build(
                 }
             }
         }
+        unit.decoded.extend(f.decoded.iter().map(|d| {
+            format!(
+                "{}: `{}` is decoded inside ({}, {}:{}): {}",
+                d.function,
+                d.param,
+                d.call,
+                file.path,
+                d.line,
+                scan::DECODED_INPUT_ADVICE
+            )
+        }));
         for import in &f.imports {
             match classify(&file.path, &import.specifier) {
                 Target::File(j) => {
@@ -988,6 +1001,7 @@ fn score(u: usize, ctx: &Ctx) -> UnitReport {
             format!("{unknown_deps} {reg} dependencies not in the crate table: check them by hand.")
         });
     }
+    notes.extend(unit.decoded.iter().cloned());
     if unit.unresolved > 0 {
         notes.push(if unit.unresolved == 1 {
             "1 import uses aliases or virtual modules and was not followed.".into()

@@ -725,6 +725,15 @@ fn function_fn(
     if name.starts_with("__") {
         blocker = Some(format!("`{name}` is a magic method"));
     }
+    if sep == "::"
+        && named_children(node)
+            .iter()
+            .any(|c| c.kind() == "reference_modifier")
+    {
+        blocker.get_or_insert_with(|| {
+            "returns by reference (`&`), so the wrapper cannot preserve the reference".into()
+        });
+    }
     let mut params = Vec::new();
     let mut by_reference: Vec<String> = Vec::new();
     let mut signature = String::new();
@@ -807,11 +816,6 @@ fn function_fn(
             blocker.get_or_insert_with(|| "is a generator (`yield`)".into());
         }
     }
-    if sep == "::" {
-        blocker.get_or_insert_with(|| {
-            "a static method: the PHP bridge takes top-level functions for now".into()
-        });
-    }
     let prefix = if receiver.is_empty() {
         String::new()
     } else {
@@ -835,6 +839,272 @@ fn function_fn(
         blocker,
         ..Default::default()
     })
+}
+
+/// PHP keywords are case-insensitive: `PRIVATE` is as private as `private`.
+fn modifiers(node: Node, source: &str) -> Vec<String> {
+    named_children(node)
+        .iter()
+        .filter(|c| c.kind().ends_with("_modifier"))
+        .map(|c| text(*c, source).to_ascii_lowercase())
+        .collect()
+}
+
+/// A method the wrapper exports: public and static.
+fn is_public_static(node: Node, source: &str) -> bool {
+    let mods = modifiers(node, source);
+    !mods
+        .iter()
+        .any(|m| matches!(m.as_str(), "private" | "protected"))
+        && mods.iter().any(|m| m.as_str() == "static")
+}
+
+/// Why a class cannot be replaced by a wrapper that only holds its public static methods. Private
+/// and protected members are left out, except the constructor: the wrapper has none, so a class
+/// the original made impossible to construct would become instantiable. A non-final class is left
+/// out too: the wrapper is final, and the protected members a subclass could use do not come
+/// along.
+fn class_reason(item: Node, class: &str, source: &str) -> Option<String> {
+    let body = item.child_by_field_name("body")?;
+    let (mut instance, mut public_property, mut static_property, mut public_const, mut trait_use) =
+        (false, false, false, false, false);
+    for member in named_children(body) {
+        let mods = modifiers(member, source);
+        let public = !mods
+            .iter()
+            .any(|m| matches!(m.as_str(), "private" | "protected"));
+        let constructor = member
+            .child_by_field_name("name")
+            .is_some_and(|n| text(n, source).eq_ignore_ascii_case("__construct"));
+        match member.kind() {
+            "method_declaration"
+                if !mods.iter().any(|m| m.as_str() == "static") && (public || constructor) =>
+            {
+                instance = true
+            }
+            "property_declaration" => {
+                if mods.iter().any(|m| m.as_str() == "static") {
+                    static_property = true;
+                }
+                if public {
+                    public_property = true;
+                }
+            }
+            "const_declaration" if public => public_const = true,
+            "use_declaration" => trait_use = true,
+            _ => {}
+        }
+    }
+    let inherits = named_children(item)
+        .iter()
+        .any(|c| matches!(c.kind(), "base_clause" | "class_interface_clause"));
+    if instance {
+        Some(format!(
+            "`{class}` also has instance methods, so its static methods stay in PHP"
+        ))
+    } else if static_property {
+        Some(format!(
+            "`{class}` has static properties, so its static methods stay in PHP"
+        ))
+    } else if inherits {
+        Some(format!(
+            "`{class}` extends or implements another type, so its static methods stay in PHP"
+        ))
+    } else if trait_use {
+        Some(format!(
+            "`{class}` uses a trait, so its static methods stay in PHP"
+        ))
+    } else if public_property {
+        Some(format!(
+            "`{class}` has public properties, so its static methods stay in PHP"
+        ))
+    } else if public_const {
+        Some(format!(
+            "`{class}` has public constants, so its static methods stay in PHP"
+        ))
+    } else if !modifiers(item, source)
+        .iter()
+        .any(|m| m.as_str() == "final")
+    {
+        Some(format!(
+            "`{class}` is not final, so its static methods stay in PHP (the wrapper is `final`)"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The local names of constants imported with `use const` (`LIMIT` for
+/// `use const PHP_INT_MAX as LIMIT`). The wrapper copies neither the import nor the constant.
+fn imported_constants(root: Node, source: &str) -> Vec<String> {
+    fn clause_name(clause: Node, source: &str) -> Option<String> {
+        let alias = clause
+            .child_by_field_name("alias")
+            .map(|a| text(a, source).to_string());
+        let name = clause.named_child(0).map(|n| text(n, source))?;
+        Some(alias.unwrap_or_else(|| name.rsplit('\\').next().unwrap_or(name).to_string()))
+    }
+    fn collect(items: Vec<Node>, source: &str, out: &mut Vec<String>) {
+        for item in items {
+            match item.kind() {
+                "namespace_definition" => {
+                    if let Some(body) = item.child_by_field_name("body") {
+                        collect(named_children(body), source, out);
+                    }
+                }
+                "namespace_use_declaration" => {
+                    let declared = item.child_by_field_name("type").map(|t| text(t, source));
+                    if let Some(group) = item.child_by_field_name("body") {
+                        for clause in named_children(group)
+                            .into_iter()
+                            .filter(|c| c.kind() == "namespace_use_clause")
+                        {
+                            let kind = clause
+                                .child_by_field_name("type")
+                                .map(|t| text(t, source))
+                                .or(declared);
+                            if kind.is_some_and(|k| k.eq_ignore_ascii_case("const"))
+                                && let Some(name) = clause_name(clause, source)
+                            {
+                                out.push(name);
+                            }
+                        }
+                    } else {
+                        let mut kind = declared;
+                        for clause in named_children(item)
+                            .into_iter()
+                            .filter(|c| c.kind() == "namespace_use_clause")
+                        {
+                            if let Some(t) =
+                                clause.child_by_field_name("type").map(|t| text(t, source))
+                            {
+                                kind = Some(t);
+                            }
+                            if kind.is_some_and(|k| k.eq_ignore_ascii_case("const"))
+                                && let Some(name) = clause_name(clause, source)
+                            {
+                                out.push(name);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(named_children(root), source, &mut out);
+    out
+}
+
+/// Whether a default expression mentions `name` as a whole identifier (not inside a string).
+fn mentions_identifier(code: &str, name: &str) -> bool {
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\\'))
+        .any(|word| word.trim_start_matches('\\') == name)
+}
+
+/// The default expressions of the public static methods the wrapper exports.
+fn public_static_defaults<'t>(item: Node<'t>, source: &str) -> Vec<Node<'t>> {
+    let Some(body) = item.child_by_field_name("body") else {
+        return Vec::new();
+    };
+    named_children(body)
+        .into_iter()
+        .filter(|m| m.kind() == "method_declaration" && is_public_static(*m, source))
+        .filter_map(|m| m.child_by_field_name("parameters"))
+        .flat_map(named_children)
+        .filter_map(|p| p.child_by_field_name("default_value"))
+        .collect()
+}
+
+/// The location-dependent magic constant a default expression uses (`__LINE__`, `__FILE__`,
+/// `__DIR__`). The wrapper is a different file at a different line, so the value would change.
+/// PHP magic constants are case-insensitive; the parser keeps the word inside a string out.
+fn location_magic(node: Node, source: &str) -> Option<&'static str> {
+    const NAMES: [&str; 3] = ["__LINE__", "__FILE__", "__DIR__"];
+    let mut found = None;
+    syntax::walk(node, |n| {
+        if found.is_none() && n.kind() == "name" {
+            let word = text(n, source);
+            found = NAMES
+                .iter()
+                .copied()
+                .find(|name| word.eq_ignore_ascii_case(name));
+        }
+    });
+    found
+}
+
+fn location_magic_default(item: Node, source: &str) -> Option<&'static str> {
+    public_static_defaults(item, source)
+        .into_iter()
+        .find_map(|default| location_magic(default, source))
+}
+
+/// The first default of a public static method that creates an object, if any. The parser sees
+/// `new` as an `object_creation_expression`, so the word inside a string or a comment does not
+/// count; the wrapper copies neither the class import nor the constructor semantics.
+fn object_creation_default(item: Node, source: &str) -> Option<String> {
+    public_static_defaults(item, source)
+        .into_iter()
+        .find_map(|default| {
+            let mut creates = false;
+            syntax::walk(default, |n| {
+                creates |= n.kind() == "object_creation_expression";
+            });
+            creates.then(|| text(default, source).trim().to_string())
+        })
+}
+
+/// Why the file cannot be replaced by a wrapper that holds only the class: top-level code (a
+/// `define`, a `require`, a side effect) or another declaration would be dropped.
+fn file_class_reason(root: Node) -> Option<String> {
+    let mut declarations = 0usize;
+    let mut code = false;
+    fn scan(items: Vec<Node>, declarations: &mut usize, code: &mut bool) {
+        for item in items {
+            match item.kind() {
+                "namespace_definition" => {
+                    if let Some(body) = item.child_by_field_name("body") {
+                        scan(named_children(body), declarations, code);
+                    }
+                }
+                "declare_statement" => {
+                    // `declare_statement` has no `body` field: a block or a following statement
+                    // is an executable form, while `declare(strict_types=1);` is only the
+                    // directive and stays transparent.
+                    if named_children(item)
+                        .iter()
+                        .any(|c| c.kind() != "declare_directive")
+                    {
+                        *code = true;
+                    }
+                }
+                "namespace_use_declaration" | "comment" | "php_tag" => {}
+                "function_definition"
+                | "class_declaration"
+                | "interface_declaration"
+                | "trait_declaration"
+                | "enum_declaration" => *declarations += 1,
+                _ => *code = true,
+            }
+        }
+    }
+    scan(named_children(root), &mut declarations, &mut code);
+    if code {
+        Some(
+            "is in a file with top-level code (a constant, a require or a side effect), so the \
+             wrapper cannot replace the file"
+                .into(),
+        )
+    } else if declarations > 1 {
+        Some(
+            "shares its file with another declaration, so the wrapper cannot replace the file"
+                .into(),
+        )
+    } else {
+        None
+    }
 }
 
 pub(crate) fn declared_types(source: &str) -> Vec<String> {
@@ -887,6 +1157,8 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
     let Some(tree) = syntax::parse(&language(), source) else {
         return Vec::new();
     };
+    let file_reason = file_class_reason(tree.root_node());
+    let imported_consts = imported_constants(tree.root_node(), source);
     let mut out = Vec::new();
     let mut namespace = String::new();
     let visit = |items: Vec<Node>, namespace: &mut String, out: &mut Vec<ExportedFn>| {
@@ -917,23 +1189,92 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
                     } else {
                         format!("{namespace}\\{class}")
                     };
-                    for method in item
+                    let mut methods: Vec<ExportedFn> = item
                         .child_by_field_name("body")
                         .map(named_children)
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|m| m.kind() == "method_declaration")
+                        .filter(|m| is_public_static(*m, source))
+                        .filter_map(|m| function_fn(path, &receiver, "::", m, source))
+                        .collect();
+                    // The wrapper replaces the class's file and the class as a whole: top-level
+                    // code or another declaration, one method that cannot cross the bridge, or a
+                    // default that names a class constant or an imported constant, depends on the
+                    // file or line, or creates an object keeps all of them in PHP.
+                    let class_constant_default = methods.iter().find_map(|f| {
+                        f.params.iter().find_map(|p| {
+                            let d = p.default.as_deref()?;
+                            super::effects::blank(super::Lang::Php, d)
+                                .contains("::")
+                                .then(|| d.trim().to_string())
+                        })
+                    });
+                    let imported_constant_default = methods.iter().find_map(|f| {
+                        f.params.iter().find_map(|p| {
+                            let d = p.default.as_deref()?;
+                            let code = super::effects::blank(super::Lang::Php, d);
+                            imported_consts
+                                .iter()
+                                .find(|name| mentions_identifier(&code, name))
+                                .cloned()
+                        })
+                    });
+                    let location_default = location_magic_default(item, source);
+                    let object_default = object_creation_default(item, source);
+                    let reason = file_reason
+                        .as_ref()
+                        .map(|r| format!("`{class}` {r}"))
+                        .or_else(|| class_reason(item, class, source))
+                        .or_else(|| {
+                            class_constant_default.map(|d| {
+                                format!(
+                                    "`{class}` has a default that names a class constant (`{d}`), \
+                                     so its static methods stay in PHP"
+                                )
+                            })
+                        })
+                        .or_else(|| {
+                            imported_constant_default.map(|name| {
+                                format!(
+                                    "`{class}` has a default that names an imported constant \
+                                     (`{name}`), so its static methods stay in PHP"
+                                )
+                            })
+                        })
+                        .or_else(|| {
+                            location_default.map(|name| {
+                                format!(
+                                    "`{class}` has a default that depends on the file or line \
+                                     (`{name}`), so its static methods stay in PHP"
+                                )
+                            })
+                        })
+                        .or_else(|| {
+                            object_default.map(|d| {
+                                format!(
+                                    "`{class}` has a default that creates an object (`{d}`), so \
+                                     its static methods stay in PHP"
+                                )
+                            })
+                        });
+                    if let Some(reason) = reason {
+                        for f in &mut methods {
+                            f.blocker.get_or_insert_with(|| reason.clone());
+                        }
+                    } else if let Some((name, why)) = methods
+                        .iter()
+                        .find_map(|f| f.blocker.clone().map(|b| (f.name.clone(), b)))
                     {
-                        let mods: Vec<&str> = named_children(method)
-                            .iter()
-                            .filter(|c| c.kind().ends_with("_modifier"))
-                            .map(|c| text(*c, source))
-                            .collect();
-                        let public = !mods.iter().any(|m| matches!(*m, "private" | "protected"));
-                        if public && mods.contains(&"static") {
-                            out.extend(function_fn(path, &receiver, "::", method, source));
+                        let reason = format!(
+                            "`{class}` has a method that stays in PHP (`{name}`: {why}), so its \
+                             static methods stay"
+                        );
+                        for f in &mut methods {
+                            f.blocker.get_or_insert(reason.clone());
                         }
                     }
+                    out.extend(methods);
                 }
                 _ => {}
             }
@@ -954,7 +1295,39 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
         }
     }
     out.sort_by_key(|f| f.line);
+    qualify_clashing_methods(&mut out);
     out
+}
+
+/// Qualify static method names as `Class::method` when multiple exports in a unit share the bare
+/// method name; unique methods keep their bare name so existing recordings stay valid.
+pub fn qualify_clashing_methods(exports: &mut [ExportedFn]) {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for f in exports.iter() {
+        let bare = f.name.rsplit_once("::").map_or(f.name.as_str(), |(_, m)| m);
+        *counts.entry(bare.to_string()).or_insert(0) += 1;
+    }
+    for f in exports.iter_mut() {
+        let bare = f.name.rsplit_once("::").map_or(f.name.as_str(), |(_, m)| m);
+        if counts.get(bare).copied().unwrap_or(0) <= 1 || f.name.contains("::") {
+            continue;
+        }
+        let Some(head) = f
+            .prototype
+            .as_deref()
+            .and_then(|p| p.split('(').next())
+            .map(str::trim)
+        else {
+            continue;
+        };
+        let Some((owner, _)) = head.split_once("::") else {
+            continue;
+        };
+        let class = owner.rsplit('\\').next().unwrap_or(owner);
+        if !class.is_empty() {
+            f.name = format!("{class}::{}", f.name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1073,6 +1446,460 @@ eval('1;');
         assert!(fns[1].blocker.as_deref().unwrap().contains("generator"));
         assert!(fns[2].blocker.as_deref().unwrap().contains("...$args"));
         assert_eq!(fns[3].params[1].ts_type, "number");
+        // The class shares a file with top-level code and other declarations, so the file
+        // reason is the one that keeps it.
+        assert!(
+            fns[3]
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("cannot replace the file"),
+            "{:?}",
+            fns[3].blocker
+        );
+    }
+
+    #[test]
+    fn a_class_is_bridged_only_when_its_public_members_are_static_methods() {
+        let sources: [(&str, &str); 13] = [
+            (
+                "src/Pure.php",
+                r#"<?php
+namespace App;
+final class Pure {
+    public static function a(int $x): int { return $x; }
+    private static function helper(): int { return 1; }
+    private function hidden(): void {}
+}
+"#,
+            ),
+            (
+                "src/Blend.php",
+                r#"<?php
+namespace App;
+final class Blend {
+    public static function b(int $x): int { return $x; }
+    public function c(): string { return 'c'; }
+}
+"#,
+            ),
+            (
+                "src/Consts.php",
+                r#"<?php
+namespace App;
+final class Consts {
+    public const LIMIT = 3;
+    public static function d(int $x): int { return min($x, self::LIMIT); }
+}
+"#,
+            ),
+            (
+                "src/Child.php",
+                r#"<?php
+namespace App;
+final class Child extends Pure {
+    public static function e(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Gen.php",
+                r#"<?php
+namespace App;
+final class Gen {
+    public static function g(): \Generator { yield 1; }
+    public static function h(int $x): int { return $x; }
+}
+"#,
+            ),
+            (
+                "src/Def.php",
+                r#"<?php
+namespace App;
+final class Def {
+    private const LIMIT = 3;
+    public static function f(int $x = self::LIMIT): int { return $x; }
+}
+"#,
+            ),
+            (
+                "src/Uses.php",
+                r#"<?php
+namespace App;
+final class Uses {
+    use Helper;
+    public static function i(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Props.php",
+                r#"<?php
+namespace App;
+final class Props {
+    public static $cache = 1;
+    public static function k(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Impl.php",
+                r#"<?php
+namespace App;
+final class Impl implements Marker {
+    public static function l(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Guarded.php",
+                r#"<?php
+namespace App;
+final class Guarded {
+    protected const LIMIT = 3;
+    protected int $cache = 1;
+    protected function hidden(): void {}
+    public static function m(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Cache.php",
+                r#"<?php
+namespace App;
+final class Cache {
+    private static $seen = 0;
+    public static function n(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Field.php",
+                r#"<?php
+namespace App;
+final class Field {
+    public int $x = 1;
+    public static function o(): int { return 1; }
+}
+"#,
+            ),
+            (
+                "src/Extensible.php",
+                r#"<?php
+namespace App;
+class Extensible {
+    public static function p(): int { return 1; }
+}
+"#,
+            ),
+        ];
+        let mut fns = Vec::new();
+        for (file, src) in sources {
+            fns.extend(exports(file, src));
+        }
+
+        let by = |name: &str| {
+            fns.iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("no {name} in {fns:?}"))
+        };
+        assert!(by("a").blocker.is_none(), "{:?}", by("a").blocker);
+        assert!(
+            by("b")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("instance methods"),
+            "{:?}",
+            by("b").blocker
+        );
+        assert!(
+            by("d")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("public constants"),
+            "{:?}",
+            by("d").blocker
+        );
+        assert!(
+            by("e")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("extends or implements"),
+            "{:?}",
+            by("e").blocker
+        );
+        assert!(
+            by("g").blocker.as_deref().unwrap().contains("Generator"),
+            "{:?}",
+            by("g").blocker
+        );
+        assert!(
+            by("h")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("has a method that stays in PHP"),
+            "{:?}",
+            by("h").blocker
+        );
+        assert!(
+            by("f")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("names a class constant"),
+            "{:?}",
+            by("f").blocker
+        );
+        assert!(
+            by("i").blocker.as_deref().unwrap().contains("uses a trait"),
+            "{:?}",
+            by("i").blocker
+        );
+        assert!(
+            by("k")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("static properties"),
+            "{:?}",
+            by("k").blocker
+        );
+        assert!(
+            by("l")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("extends or implements"),
+            "{:?}",
+            by("l").blocker
+        );
+        assert!(by("m").blocker.is_none(), "{:?}", by("m").blocker);
+        assert!(
+            by("n")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("static properties"),
+            "{:?}",
+            by("n").blocker
+        );
+        assert!(
+            by("o")
+                .blocker
+                .as_deref()
+                .unwrap()
+                .contains("public properties"),
+            "{:?}",
+            by("o").blocker
+        );
+        assert!(
+            by("p").blocker.as_deref().unwrap().contains("is not final"),
+            "{:?}",
+            by("p").blocker
+        );
+    }
+
+    #[test]
+    fn a_class_with_a_non_public_constructor_stays() {
+        for src in [
+            "<?php final class Ctor { private function __construct() {} public static function f(): int { return 1; } }",
+            "<?php final class Ctor { protected function __construct() {} public static function f(): int { return 1; } }",
+            "<?php final class Ctor { PRIVATE function __construct() {} PUBLIC static function f(): int { return 1; } }",
+        ] {
+            let fns = exports("src/Ctor.php", src);
+            assert!(
+                fns.iter().all(|f| f
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("instance methods"))),
+                "{src}: {fns:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_case_modifiers_are_read_like_their_lowercase_spelling() {
+        let fns = exports(
+            "src/Cased.php",
+            "<?php FINAL CLASS Cased { PRIVATE static function hidden(int $x): int { return $x; } PUBLIC STATIC function p(int $x): int { return $x; } }",
+        );
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["p"], "{fns:?}");
+        assert!(fns[0].blocker.is_none(), "{fns:?}");
+    }
+
+    #[test]
+    fn a_reference_returning_method_keeps_the_class() {
+        let fns = exports(
+            "src/Ref.php",
+            "<?php final class Ref { public static function &identity(int &$x): int { return $x; } public static function count(int $x): int { return $x; } }",
+        );
+        assert!(
+            fns.iter().all(|f| f
+                .blocker
+                .as_deref()
+                .is_some_and(|b| b.contains("returns by reference"))),
+            "{fns:?}"
+        );
+    }
+
+    #[test]
+    fn a_default_that_creates_an_object_keeps_the_class() {
+        for src in [
+            "<?php\nnamespace App;\nuse stdClass as Value;\nfinal class Defaults { public static function f($x = new Value()): mixed { return $x; } }",
+            "<?php\nnamespace App;\nfinal class Defaults { public static function f($x = [new \\stdClass()]): mixed { return $x; } }",
+        ] {
+            let fns = exports("src/Defaults.php", src);
+            assert!(
+                fns[0]
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("creates an object")),
+                "{src}: {fns:?}"
+            );
+        }
+        let literal = exports(
+            "src/Defaults.php",
+            "<?php\nnamespace App;\nfinal class Defaults { public static function f(string $s = 'new Value()'): string { return $s; } }",
+        );
+        assert!(literal[0].blocker.is_none(), "{literal:?}");
+        let multiline = exports(
+            "src/Defaults.php",
+            "<?php\nnamespace App;\nfinal class Defaults { public static function f(string $s = \"first\nnew Value()\nthird\"): string { return $s; } }",
+        );
+        assert!(multiline[0].blocker.is_none(), "{multiline:?}");
+    }
+
+    #[test]
+    fn a_default_that_depends_on_the_file_or_line_keeps_the_class() {
+        for (src, name) in [
+            (
+                "<?php final class Loc { public static function f(int $n = __LINE__): int { return $n; } }",
+                "__LINE__",
+            ),
+            (
+                "<?php final class Loc { public static function f(string $p = __FILE__): string { return $p; } }",
+                "__FILE__",
+            ),
+            (
+                "<?php final class Loc { public static function f(string $d = __DIR__): string { return $d; } }",
+                "__DIR__",
+            ),
+            (
+                "<?php final class Loc { public static function f(int $n = __line__): int { return $n; } }",
+                "__LINE__",
+            ),
+        ] {
+            let fns = exports("src/Loc.php", src);
+            assert!(
+                fns[0]
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("depends on the file or line") && b.contains(name)),
+                "{src}: {fns:?}"
+            );
+        }
+        let literal = exports(
+            "src/Loc.php",
+            "<?php final class Loc { public static function f(string $s = '__LINE__'): string { return $s; } }",
+        );
+        assert!(literal[0].blocker.is_none(), "{literal:?}");
+        let multiline = exports(
+            "src/Loc.php",
+            "<?php final class Loc { public static function f(string $s = \"first\n__LINE__\nthird\"): string { return $s; } }",
+        );
+        assert!(multiline[0].blocker.is_none(), "{multiline:?}");
+    }
+
+    #[test]
+    fn a_default_that_names_a_class_constant_keeps_the_class() {
+        for src in [
+            "<?php final class Def { public static function f(int $x = Def::LIMIT): int { return $x; } }",
+            "<?php final class Def { public static function f(int $x = Other::LIMIT): int { return $x; } }",
+            "<?php final class Def { private const LIMIT = 3; public static function f(int $x = self :: LIMIT): int { return $x; } }",
+        ] {
+            let fns = exports("src/Def.php", src);
+            assert!(
+                fns[0]
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("class constant")),
+                "{src}: {fns:?}"
+            );
+        }
+        let literal = exports(
+            "src/Literal.php",
+            "<?php final class Literal { public static function f(string $s = 'a::b'): string { return $s; } }",
+        );
+        assert!(literal[0].blocker.is_none(), "{literal:?}");
+    }
+
+    #[test]
+    fn a_default_that_names_an_imported_constant_keeps_the_class() {
+        for src in [
+            "<?php\nnamespace App;\nuse const PHP_INT_MAX as LIMIT;\nfinal class Defaults { public static function f(int $x = LIMIT): int { return $x; } }",
+            "<?php\nnamespace App;\nuse const Foo\\{BAR as LIMIT};\nfinal class Defaults { public static function f(int $x = LIMIT): int { return $x; } }",
+        ] {
+            let fns = exports("src/Defaults.php", src);
+            assert!(
+                fns[0]
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("imported constant (`LIMIT`)")),
+                "{src}: {fns:?}"
+            );
+        }
+        for src in [
+            "<?php\nnamespace App;\nfinal class Defaults { public static function f(int $x = PHP_INT_MAX): int { return $x; } }",
+            "<?php\nnamespace App;\nuse const PHP_INT_MAX as LIMIT;\nfinal class Defaults { public static function f(string $s = 'LIMIT'): string { return $s; } }",
+        ] {
+            let fns = exports("src/Defaults.php", src);
+            assert!(fns[0].blocker.is_none(), "{src}: {fns:?}");
+        }
+    }
+
+    #[test]
+    fn a_class_file_must_be_replaceable_as_a_whole() {
+        let kept = [
+            "<?php final class A { public static function a(): int { return 1; } } final class B { public function b(): int { return 2; } }",
+            "<?php define('LIMIT', 3); final class A { public static function a(): int { return 1; } }",
+            "<?php function helper(): int { return 1; } final class A { public static function a(): int { return 1; } }",
+            "<?php declare(ticks=1) { require 'bootstrap.php'; } final class A { public static function a(): int { return 1; } }",
+        ];
+        for src in kept {
+            let fns = exports("src/A.php", src);
+            assert!(
+                fns.iter().any(|f| f.name == "a"
+                    && f.blocker
+                        .as_deref()
+                        .is_some_and(|b| b.contains("cannot replace the file"))),
+                "{src}: {fns:?}"
+            );
+        }
+        let clean = exports(
+            "src/A.php",
+            "<?php declare(strict_types=1); final class A { public static function a(): int { return 1; } }",
+        );
+        assert!(
+            clean.iter().any(|f| f.name == "a" && f.blocker.is_none()),
+            "{clean:?}"
+        );
+    }
+
+    #[test]
+    fn a_default_that_ends_in_a_parenthesis_keeps_the_outer_parenthesis() {
+        let fns = exports(
+            "src/Def.php",
+            "<?php final class Def { public static function size(array $xs = array()): int { return count($xs); } }",
+        );
+        assert_eq!(
+            fns[0].prototype.as_deref(),
+            Some("Def::size(array $xs = array())")
+        );
     }
 
     #[test]
@@ -1220,6 +2047,43 @@ use Other\Three;
         assert_eq!(
             fns[0].prototype.as_deref(),
             Some("pad(string $s, $opts = array())")
+        );
+    }
+
+    #[test]
+    fn unique_static_method_keeps_bare_name_while_clashes_qualify() {
+        let str_src = "<?php\nnamespace Acme\\Clash;\nfinal class Str {\n    public static function length(string $s): int { return strlen($s); }\n    public static function count(string $s): int { return strlen($s); }\n}\n";
+        let arr_src = "<?php\nnamespace Acme\\Clash;\nfinal class Arr {\n    public static function length(string $s): int { return str_word_count($s); }\n}\n";
+
+        // Unique within a single file keeps the bare name.
+        let single = exports("src/Str.php", str_src);
+        assert_eq!(
+            single.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["length", "count"]
+        );
+
+        // Across files in the same unit, only the clashing name gets qualified.
+        let mut combined = single;
+        combined.extend(exports("src/Arr.php", arr_src));
+        qualify_clashing_methods(&mut combined);
+        assert_eq!(
+            combined.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["Str::length", "count", "Arr::length"]
+        );
+
+        // Top-level function + static method with the same bare name.
+        let mut mixed = exports(
+            "src/funcs.php",
+            "<?php\nfunction normalize(string $s): string { return $s; }\n",
+        );
+        mixed.extend(exports(
+            "src/Text.php",
+            "<?php\nfinal class Text {\n    public static function normalize(string $s): string { return $s; }\n}\n",
+        ));
+        qualify_clashing_methods(&mut mixed);
+        assert_eq!(
+            mixed.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["normalize", "Text::normalize"]
         );
     }
 }

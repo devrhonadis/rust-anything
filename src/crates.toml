@@ -446,10 +446,15 @@ fit = "none"
 note = "Web framework: keep the app in Python."
 
 [[python]]
-names = ["pytest", "hypothesis", "mypy"]
+names = [
+  "pytest", "hypothesis", "mypy", "pytest-cov", "coverage", "pytest-xdist", "pytest-mock",
+  "setuptools", "wheel", "build", "twine", "tox", "nox", "flake8", "black", "ruff", "isort",
+  "pylint", "pre-commit",
+]
 crates = "-"
 fit = "none"
 note = "Tooling, not runtime."
+tooling = true
 
 [[python]]
 names = ["av", "ffmpeg-python", "ffmpeg", "imageio-ffmpeg"]

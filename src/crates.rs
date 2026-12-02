@@ -14,6 +14,7 @@ struct Entry {
     crates: String,
     fit: Fit,
     note: String,
+    tooling: bool,
 }
 
 fn table() -> &'static BTreeMap<String, Vec<Entry>> {
@@ -53,6 +54,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, Vec<Entry>>, String> {
                 crates: text("crates").to_string(),
                 fit,
                 note: text("note").to_string(),
+                tooling: t.get("tooling").and_then(|v| v.as_bool()).unwrap_or(false),
             });
         }
         out.insert(lang.to_string(), entries);
@@ -75,6 +77,7 @@ pub fn find(lang: &str, name: &str) -> Option<CrateMatch> {
             fit: e.fit,
             note: &e.note,
             row,
+            tooling: e.tooling,
         })
 }
 

@@ -1150,3 +1150,158 @@ fn ctrl_c_during_fuzz_leaves_the_recording_as_it_was() {
     assert!(stderr.contains("restored"), "{stderr}");
     std::fs::remove_dir_all(&repo).unwrap();
 }
+
+/// A generator that prints `count` calls of `tag` on strings shaped like `ID-<n>`, a domain the
+/// built-in generator never draws from, picked from `RUST_ANYTHING_SEED`.
+const ID_GENERATOR: &str = "\
+const seed = Number(process.env.RUST_ANYTHING_SEED)
+const count = Number(process.env.RUST_ANYTHING_CASES)
+if (!Number.isInteger(seed) || !Number.isInteger(count)) process.exit(2)
+let x = seed
+for (let i = 0; i < count; i++) {
+  x = (x * 1103515245 + 12345) % 2147483648
+  console.log(JSON.stringify({ fn: 'tag', args: [`ID-${seed}-${i}-${x % 1000}`] }))
+}
+";
+
+const TAG_SOURCE: &str = "export function tag(s: string): number {\n  return s.length\n}\n";
+
+#[test]
+fn fuzz_generator_finds_a_mismatch_the_built_in_generator_misses_and_a_seed_replays_it() {
+    if !common::have("node") {
+        return;
+    }
+    // The port is wrong only for strings starting with `ID-`.
+    let (repo, dir) = bridged(
+        "fuzz-generator",
+        "tag.ts",
+        TAG_SOURCE,
+        "pub fn tag(s: String) -> Result<f64, String> {\n    \
+         let n = s.encode_utf16().count() as f64;\n    \
+         Ok(if s.starts_with(\"ID-\") { n + 1.0 } else { n })\n}\n",
+    );
+    record(&dir, 2);
+    harness::build(&dir).unwrap();
+    assert_eq!(diff(&dir).failed, 0);
+    let generator = repo.join("gen.mjs");
+    std::fs::write(&generator, ID_GENERATOR).unwrap();
+    let command = format!("node '{}'", generator.display());
+    let before = std::fs::read_to_string(dir.join(harness::CASES)).unwrap();
+
+    let fuzz = |extra: &[&str]| {
+        let out = common::cli()
+            .args(["fuzz", "--cases", "20", "--json"])
+            .args(extra)
+            .arg(&dir)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), report)
+    };
+
+    // The built-in generator never makes an `ID-` string, so it finds nothing.
+    let (code, built_in) = fuzz(&["--seed", "7"]);
+    assert_eq!(code, Some(0), "{built_in}");
+    assert_eq!(built_in["failed"], 0, "{built_in}");
+
+    let (code, found) = fuzz(&["--seed", "7", "--generator", &command]);
+    assert_eq!(code, Some(1), "{found}");
+    assert_eq!(found["seed"], 7);
+    assert_eq!(found["cases"], 20, "{found}");
+    assert_eq!(found["failed"], 20, "{found}");
+    let mismatches = found["mismatches"].as_array().unwrap();
+    assert!(
+        mismatches
+            .iter()
+            .all(|m| m["fn"] == "tag" && m["args"][0].as_str().unwrap().starts_with("ID-")),
+        "{found}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(harness::CASES)).unwrap(),
+        before,
+        "fuzz without --keep leaves the recording as it was"
+    );
+
+    // The same seed runs the generator with the same seed: the same report.
+    let (_, again) = fuzz(&["--seed", "7", "--generator", &command]);
+    assert_eq!(again, found, "a seed replays a generator run");
+    // Another seed reaches the generator, which draws other strings.
+    let (_, other) = fuzz(&["--seed", "8", "--generator", &command]);
+    assert_ne!(other["mismatches"], found["mismatches"], "{other}");
+
+    // `--keep` appends the generator's mismatching cases, as for the built-in generator.
+    let (code, kept) = fuzz(&["--seed", "7", "--generator", &command, "--keep"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(kept["kept"], 20, "{kept}");
+    let after = std::fs::read_to_string(dir.join(harness::CASES)).unwrap();
+    assert!(after.starts_with(&before));
+    assert_eq!(after.lines().count(), before.lines().count() + 20);
+    assert_eq!(diff(&dir).failed, 20);
+    // Cases already in the recording are not run again.
+    let (code, nothing) = fuzz(&["--seed", "7", "--generator", &command]);
+    assert_eq!(code, Some(0), "{nothing}");
+    assert_eq!(nothing["cases"], 0, "{nothing}");
+
+    std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn a_bad_generator_line_or_exit_fails_fuzz_with_the_line_and_leaves_the_recording() {
+    if !common::have("node") {
+        return;
+    }
+    let (repo, dir) = bridged(
+        "fuzz-generator-bad",
+        "tag.ts",
+        TAG_SOURCE,
+        "pub fn tag(s: String) -> Result<f64, String> {\n    \
+         Ok(s.encode_utf16().count() as f64)\n}\n",
+    );
+    record(&dir, 2);
+    harness::build(&dir).unwrap();
+    let before = std::fs::read_to_string(dir.join(harness::CASES)).unwrap();
+    let run = |script: &str| {
+        let path = repo.join("gen.mjs");
+        std::fs::write(&path, script).unwrap();
+        let out = common::cli()
+            .args(["fuzz", "--seed", "1", "--generator"])
+            .arg(format!("node '{}'", path.display()))
+            .arg(&dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "an error, not a mismatch: {stderr}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(harness::CASES)).unwrap(),
+            before
+        );
+        stderr
+    };
+
+    let not_json = run(
+        "console.log('{\"fn\": \"tag\", \"args\": [\"a\"]}')\nconsole.log('')\n\
+                        console.log('tag(\"b\")')\n",
+    );
+    assert!(not_json.contains("line 3"), "{not_json}");
+    assert!(not_json.contains("generator"), "{not_json}");
+
+    let unknown = run("console.log('{\"fn\": \"untag\", \"args\": [\"a\"]}')\n");
+    assert!(unknown.contains("line 1"), "{unknown}");
+    assert!(unknown.contains("untag"), "{unknown}");
+
+    let no_args = run("console.log('{\"fn\": \"tag\"}')\n");
+    assert!(no_args.contains("line 1"), "{no_args}");
+    assert!(no_args.contains("\"args\""), "{no_args}");
+
+    let exit = run("console.error('no seed file'); process.exit(3)\n");
+    assert!(exit.contains("generator"), "{exit}");
+    assert!(exit.contains('3'), "{exit}");
+    assert!(exit.contains("no seed file"), "{exit}");
+
+    std::fs::remove_dir_all(&repo).unwrap();
+}

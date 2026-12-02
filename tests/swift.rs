@@ -283,3 +283,43 @@ fn a_target_records_diffs_and_gates() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_swift_crate_is_benched_with_a_row_per_function() {
+    // Issue #1052: `bench` used to refuse Swift outright.
+    if !common::have("swiftc") {
+        return;
+    }
+    let dir =
+        std::env::temp_dir().join(format!("rust-anything-swift-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // Bridging reads the fixture; only `gate` writes into it, and this test does not gate.
+    bridge::bridge(&options(&fixture(), &dir, Vec::new())).unwrap();
+    with_segmentation(&dir);
+    port(&dir, PORT);
+    harness::record(&RecordOptions {
+        crate_dir: &dir,
+        count: 12,
+        inputs: None,
+        module: None,
+        resolve_from: None,
+        node_args: &[],
+        sandbox: false,
+    })
+    .unwrap();
+    harness::build(&dir).unwrap();
+    let manifest = Manifest::load(&dir).unwrap();
+    let rows = rust_anything::harness_swift::bench(&dir, &manifest, 20).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!rows.is_empty(), "a row per function");
+    for row in &rows {
+        assert!(
+            row.original_ns > 0.0,
+            "{}: original time is positive",
+            row.name
+        );
+        assert!(row.rust_ns > 0.0, "{}: port time is positive", row.name);
+        // Each function reports its own case count: a slow case cannot starve a fast one.
+        assert!(row.cases > 0, "{}: has cases", row.name);
+    }
+}

@@ -648,6 +648,41 @@ fn to_ts(t: &str, depth: usize) -> Result<String, String> {
             }
         });
     }
+    if t.starts_with('(') && t.ends_with(')') {
+        // A value tuple crosses as a JSON array (`[3, 10]`): the element names are compile-time only, so
+        // an object would promise names the recording cannot check, and Python's `tuple[int, int]` already
+        // crosses the same way (issue #1048).
+        let inner = &t[1..t.len() - 1];
+        let elements = split_top(inner);
+        // `ValueTuple<T1..T7, TRest>` reports the last slot as one nested `ValueTuple`, so the generated
+        // converter cannot read a tuple longer than seven back (issue #1048).
+        if elements.len() > 7 {
+            return Err(format!(
+                "uses a tuple of {} elements, whose tail `ValueTuple` the converter cannot read back",
+                elements.len()
+            ));
+        }
+        for element in elements {
+            let element = element.trim();
+            // A named element writes its type first: `(int Count, int Width)`. A nested tuple keeps its
+            // spaces (`((int, int), string)`), so the name is only taken when what precedes it is a word
+            // and the word after it is a plain identifier.
+            let ty = match element.rsplit_once(char::is_whitespace) {
+                Some((head, name))
+                    if !head.trim().is_empty()
+                        && !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || c == '_' || c == '@') =>
+                {
+                    head.trim()
+                }
+                _ => element,
+            };
+            to_ts(ty, depth + 1).map_err(|reason| format!("`{element}` {reason}"))?;
+        }
+        return Ok("unknown".into());
+    }
     if t.starts_with('(') {
         return Err("uses a tuple".into());
     }
@@ -909,6 +944,47 @@ pub fn exports(path: &str, source: &str) -> Vec<ExportedFn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nested_or_named_tuple_element_keeps_its_type() {
+        // `((int, int), string)` keeps the spaces inside its first element; `(int Count, int Width)`
+        // names its elements. Both cross as a JSON array.
+        assert_eq!(
+            csharp_to_ts("((int, int), string)").as_deref(),
+            Ok("unknown")
+        );
+        assert_eq!(
+            csharp_to_ts("(int Count, int Width)").as_deref(),
+            Ok("unknown")
+        );
+        // An element the bridge cannot carry keeps its own refusal, with the element named.
+        let keys = csharp_to_ts("(Dictionary<int, string>, int)").unwrap_err();
+        assert!(keys.contains("keys are strings"), "{keys}");
+        // A collection of tuples follows: the element becomes a JSON value like the tuple itself.
+        assert_eq!(
+            csharp_to_ts("List<(int, string)>").as_deref(),
+            Ok("unknown[]")
+        );
+        assert_eq!(
+            csharp_to_ts("Dictionary<string, (int, int)>").as_deref(),
+            Ok("Record<string, unknown>")
+        );
+        // An element that cannot cross is still refused, and the element is named.
+        let refusal = csharp_to_ts("(decimal, int)").unwrap_err();
+        assert!(refusal.contains("decimal"), "{refusal}");
+        // Eight elements: `ValueTuple<T1..T7, TRest>` reports its tail as one nested tuple, so the
+        // generated converter threw at run time. Refused instead.
+        let long = csharp_to_ts("(int, int, int, int, int, int, int, int)").unwrap_err();
+        assert!(
+            long.contains("more than seven") || long.contains("8 elements"),
+            "{long}"
+        );
+        assert_eq!(
+            csharp_to_ts("(int, int, int, int, int, int, int)").as_deref(),
+            Ok("unknown"),
+            "seven is still carried"
+        );
+    }
 
     #[test]
     fn every_overload_of_a_name_is_blocked() {

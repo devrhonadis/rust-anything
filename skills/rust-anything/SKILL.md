@@ -138,7 +138,8 @@ unit and the next agent keep it.
 
 - Read each risk the plan lists for the unit, at its `file:line`, before writing code.
 - Errors: return `Err("TypeName: message")`; the bindings raise that type in the caller's
-  language (the language file says how names resolve and what `diff` compares). Inside
+  language (the language file says how names resolve and what `diff` compares). A unit recorded
+  with `record --messages` is held to the original's message as well as its type. Inside
   `port.rs`, a small error enum is clearer; turn it into that string only in the exported
   function.
 - Ordered maps and object keys: `indexmap` where order reaches output.
@@ -200,8 +201,10 @@ A mismatch is a behavior difference: fix the port, never the recording. An inten
 (the bug fix that follows a passing `gate`, or a value Rust cannot hold, such as a lone surrogate)
 needs the user's yes first, then one line per case in `<crate>/known-diffs.jsonl`:
 `{"fn", "args", "actual", "reason"}`, with `fn`, `args` and `actual` copied from `diff --json`. That case then passes only with exactly that result,
-and `gate` fails once it no longer differs, so remove the line then. If `gate` says the recording
-is stale, the original changed: record again before porting further. After pulling upstream
+and `gate` fails once it no longer differs, so remove the line then. For a Python port that keeps
+`int` as `i64`, `{"fn", "when": "int-beyond-i64", "reason"}` covers every mismatch of that function
+whose original result is an int beyond `i64`, so `gate`'s held-out draws do not keep failing on it.
+If `gate` says the recording is stale, the original changed: record again before porting further. After pulling upstream
 changes, run `rust-anything map` (the `map` tool): every port marked changed needs `record`, then
 `diff`, and the new mismatches are what changed upstream.
 
@@ -258,7 +261,8 @@ runs on an edited `cases.jsonl`: compute every result, and never weaken a test o
 **Never loosen a verdict to turn it green.** These flags make a pass weaker, and only the user
 decides to use them, after reading what they cover: `--accept-known-diffs`,
 `--accept-smaller-recording`, `--accept-dropped` and `record --allow-dropped`, `--float-tolerance`
-(above `1e-6` also `--allow-large-tolerance`), `--ignore-key-order`, and `enable --force`. Do not
+(above `1e-6` also `--allow-large-tolerance`), `--ignore-key-order`, `record --no-messages`, and
+`enable --force`. Do not
 add lines to `known-diffs.jsonl`, delete `recorded-from.json` or a recorded case, or lower
 `go --min-cases` to get a pass. Each loosening is printed on the first line of the verdict; quote
 it in your report. A pass whose `comparison` line lists a tolerance, accepted differences or

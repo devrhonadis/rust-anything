@@ -243,7 +243,8 @@ Generic and variadic methods are refused.
 | `ulong`, `nint`, `nuint` | refused | wider than a JSON-safe integer |
 | `decimal` | refused | a 128-bit decimal no JSON number keeps exactly |
 | `Dictionary<int, string>` | refused | JSON object keys are strings |
-| `(int, string)` | refused | uses a tuple |
+| `(int, string)`, `(int Count, int Width)` | `serde_json::Value` | crosses as a JSON array `[3, 10]`; element names are compile-time only, so the recording keeps values, not names |
+| `(int, int, int, int, int, int, int, int)` | refused | whose tail `ValueTuple` the converter cannot read back |
 | `char` | refused | a UTF-16 code unit |
 | `object`, `dynamic` | refused | values of any type |
 | `Func<int, int>`, `Action<int>` | refused | takes or returns a delegate |
@@ -311,8 +312,20 @@ A declared type wins, except `array` and `mixed`, where a phpdoc type is used wh
 | `array{a: int}` | `serde_json::Value` | a shape is not read |
 
 A parameter with no type takes the type of its default, else `serde_json::Value`. A declared
-`callable` or class type, a parameter by reference, `...$args`, generators and `public static`
-methods are refused.
+`callable` or class type, a parameter by reference, `...$args` and generators are refused.
+
+A public static method of a class crosses the bridge like a function only when the wrapper can
+replace the class's file: one declaration, no top-level code (a `define`, a `require` or a side
+effect), a `final` class, every public member a static method and no static property. A class
+that is not final keeps its static methods in PHP, and so does one with a public instance method,
+a non-public constructor, a public constant or property, a static property, a trait, a parent, an
+interface, a method that returns by reference, or a default that names a class constant or an
+imported constant, uses `__LINE__`, `__FILE__` or `__DIR__`, or creates an object. The reason: the
+generated wrapper replaces the whole class and the whole file with a `final class`, PHP has no
+partial classes, and a non-final original could be extended elsewhere. Private and protected
+instance helpers other than the constructor do not block: the wrapper has no instance methods,
+and the port carries their logic. A class with one kept method keeps all its methods, whether the
+reason is a `void` return or `--keep`.
 
 ## PowerShell
 

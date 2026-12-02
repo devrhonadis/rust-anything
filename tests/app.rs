@@ -230,6 +230,7 @@ fn front_door_then_wire(repo: &Path) {
         repo,
         library: false,
         check: true,
+        commands: &[],
     })
     .unwrap();
     assert_eq!(
@@ -684,6 +685,7 @@ fn lift_end_to_end(repo: &Path, run: &str, semantics: &Semantics, original: &str
         repo,
         library: false,
         check: true,
+        commands: &[],
     })
     .unwrap();
     let replay = door.replay.unwrap();
@@ -1014,6 +1016,7 @@ fn wired_with_glue(glue: &str, body: Option<&str>) -> PathBuf {
         repo: &repo,
         library: false,
         check: false,
+        commands: &[],
     })
     .unwrap();
     write_unit(&repo, "cheat-rs", WORDCOUNT_PORT);
@@ -1809,4 +1812,114 @@ fn drift_prints_singular_case_for_one_case_recording() {
         "{printed}"
     );
     std::fs::remove_dir_all(&repo).unwrap();
+}
+
+#[test]
+fn record_names_input_lines_that_repeat_an_earlier_case() {
+    // jmespath.py's compliance suite repeats 17 of its cases: a repeated line is not run again,
+    // and the outcome says which line it was and which case it repeats.
+    if !common::have("python3") {
+        return;
+    }
+    let repo = std::env::temp_dir().join(format!("ra-dup-inputs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("echo.py"),
+        "import sys\nprint(' '.join(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    let inputs = repo.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"name\": \"first\", \"args\": [\"a\"]}\n\
+         {\"name\": \"other\", \"args\": [\"b\"]}\n\
+         {\"name\": \"again\", \"args\": [\"a\"]}\n",
+    )
+    .unwrap();
+    let outcome = app::record(&RecordOptions {
+        repo: &repo,
+        run: &words("python3 echo.py"),
+        inputs: Some(&inputs),
+        normalize: &[],
+        name: None,
+        traps: false,
+        timeout_secs: None,
+        http: None,
+        server_args: None,
+        fresh: None,
+        pace_ms: None,
+        port: None,
+        float_tolerance: None,
+        float_files: &[],
+        effects: None,
+        ready_secs: None,
+        ready_request: None,
+        sandbox: false,
+    })
+    .unwrap();
+    std::fs::remove_dir_all(&repo).unwrap();
+    assert_eq!(outcome.inputs, 2);
+    assert_eq!(outcome.duplicate_inputs, ["again (first)"]);
+}
+
+#[test]
+fn record_warns_when_every_case_fails_the_same_way() {
+    // A command that never gets to the app (here a module it cannot import) records a failure
+    // per case and nothing else; the recording says so instead of reading as complete.
+    if !common::have("python3") {
+        return;
+    }
+    let repo = std::env::temp_dir().join(format!("ra-same-failure-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("broken.py"),
+        "import no_such_module_ra_test\nprint('never')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("picky.py"),
+        "import sys\nsys.exit('bad input: ' + sys.argv[1]) if sys.argv[1] != 'ok' else print('fine')\n",
+    )
+    .unwrap();
+    let inputs = repo.join("inputs.jsonl");
+    std::fs::write(
+        &inputs,
+        "{\"name\": \"one\", \"args\": [\"a\"]}\n{\"name\": \"two\", \"args\": [\"b\"]}\n\
+         {\"name\": \"three\", \"args\": [\"ok\"]}\n",
+    )
+    .unwrap();
+    let record = |run: &str| {
+        app::record(&RecordOptions {
+            repo: &repo,
+            run: &words(run),
+            inputs: Some(&inputs),
+            normalize: &[],
+            name: None,
+            traps: false,
+            timeout_secs: None,
+            http: None,
+            server_args: None,
+            fresh: None,
+            pace_ms: None,
+            port: None,
+            float_tolerance: None,
+            float_files: &[],
+            effects: None,
+            ready_secs: None,
+            ready_request: None,
+            sandbox: false,
+        })
+        .unwrap()
+    };
+    let broken = record("python3 broken.py");
+    // Cases that fail in different ways, or succeed, are the app answering: no warning.
+    let picky = record("python3 picky.py");
+    std::fs::remove_dir_all(&repo).unwrap();
+    assert_eq!(
+        broken.same_failure.as_deref(),
+        Some("ModuleNotFoundError: No module named 'no_such_module_ra_test'")
+    );
+    assert_eq!(picky.same_failure, None);
 }

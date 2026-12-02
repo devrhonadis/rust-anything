@@ -78,6 +78,7 @@ fn door(repo: &Path, library: bool) -> front_door::FrontDoorOutcome {
         repo,
         library,
         check: true,
+        commands: &[],
     })
     .unwrap()
 }

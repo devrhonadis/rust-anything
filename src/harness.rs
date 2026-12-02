@@ -21,7 +21,7 @@ use crate::ts::shape::{self, Shape};
 
 pub const CASES: &str = "cases.jsonl";
 pub(crate) const WORK_DIR: &str = ".rust-anything";
-const COVERAGE_DIR: &str = "coverage";
+pub(crate) const COVERAGE_DIR: &str = "coverage";
 
 /// Strings that break naive ports: empty, case, whitespace, non-ASCII, astral, combining.
 const STRINGS: &[&str] = &[
@@ -74,10 +74,13 @@ pub struct RecordOutcome {
     /// Functions in files that use regexes: their string parameters also got the regex traps.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub regex_functions: Vec<String>,
+    /// TS/JS functions that decode a parameter, listed by function and parameter name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decoded: Vec<String>,
     /// Inputs left out because the original ran past the per-case time limit on them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub timed_out: Vec<Value>,
-    /// Lines of the original the cases ran (TS/JS, from V8's coverage).
+    /// Lines of the original the cases ran (TS/JS from V8's coverage, Python from the driver's).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Value>,
     /// The clock and seed the original ran with (`--pin-clock`).
@@ -224,6 +227,7 @@ pub(crate) struct Generated {
     pub traps: usize,
     pub regex_functions: Vec<String>,
     pub nested: usize,
+    pub decoded: Vec<String>,
 }
 
 /// [`generate_cases`] with the generator's seeds mixed with `salt`. A non-zero salt gives fresh
@@ -236,18 +240,12 @@ pub(crate) fn generate_cases_salted(
 ) -> Result<Generated> {
     let mut cases: Vec<Value> = Vec::new();
     let mut inputs: Vec<Value> = Vec::new();
-    let module_for = |file: &str| -> Result<String> {
-        let path = match opts.module {
-            Some(m) => m
-                .canonical()
-                .with_context(|| format!("resolving {}", m.display()))?,
-            None => manifest.root.join(file),
-        };
-        Ok(path.to_string_lossy().into_owned())
-    };
+    let module_for = |file: &str| module_path(opts, manifest, file);
     let mut scopes: BTreeMap<String, Vec<LocalType>> = BTreeMap::new();
     let mut regex_files: BTreeMap<String, bool> = BTreeMap::new();
     let mut regex_functions = Vec::new();
+    let mut decoded_files: BTreeMap<String, Vec<crate::ts::scan::Decoded>> = BTreeMap::new();
+    let mut decoded = Vec::new();
     let mut traps = 0;
     for f in &manifest.exports {
         let module = module_for(&f.file)?;
@@ -257,6 +255,13 @@ pub(crate) fn generate_cases_salted(
                 f.file.clone(),
                 crate::risks::uses_regex(manifest.language, &text),
             );
+            if manifest.language == crate::lang::Lang::Ts {
+                let code = crate::ts::script_of(&f.file, &text);
+                decoded_files.insert(
+                    f.file.clone(),
+                    crate::ts::scan::scan(&f.file, &code).decoded,
+                );
+            }
             let types = if manifest.language == crate::lang::Lang::Python {
                 python_types(&manifest.root, &f.file)
             } else {
@@ -267,6 +272,16 @@ pub(crate) fn generate_cases_salted(
         let regex = regex_files[&f.file];
         if regex && f.params.iter().any(|p| param_type(p) == RType::Str) {
             regex_functions.push(f.name.clone());
+        }
+        let params: Vec<String> = decoded_files
+            .get(&f.file)
+            .into_iter()
+            .flatten()
+            .filter(|d| d.function == f.name)
+            .map(|d| format!("`{}`", d.param))
+            .collect();
+        if !params.is_empty() {
+            decoded.push(format!("{} ({})", f.name, params.join(", ")));
         }
         let types = &scopes[&f.file];
         let mut all = generate_salted(f, opts.count, types, salt);
@@ -312,108 +327,10 @@ pub(crate) fn generate_cases_salted(
     if let Some(path) = opts.inputs.filter(|_| salt == 0) {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        for (i, line) in crate::lang::without_bom(&text)
-            .lines()
-            .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
-        {
-            let mut case: Value = parse_deep(line).with_context(|| {
-                format!(
-                    "{}:{} (values use the record codec: {{\"$undefined\": true}}, {{\"$num\": \"NaN\"}}, \
-                     and {{\"$utf16\": [code units]}} for strings with lone surrogates)",
-                    path.display(),
-                    i + 1
-                )
-            })?;
-            if let Some(class) = case["class"].as_str() {
-                let Some(c) = manifest.classes.iter().find(|c| c.name == class) else {
-                    bail!(
-                        "{}:{}: {}",
-                        path.display(),
-                        i + 1,
-                        unknown_class(manifest, class)
-                    );
-                };
-                // The drivers read `ctor` and `calls` as arrays; a line without them would record
-                // the driver's own error as if the original had thrown it.
-                if !case["ctor"].is_array() {
-                    bail!(
-                        "{}:{}: \"ctor\" must be an array of constructor arguments",
-                        path.display(),
-                        i + 1
-                    );
-                }
-                let Some(calls) = case["calls"].as_array() else {
-                    bail!(
-                        "{}:{}: \"calls\" must be an array of {{\"method\": name, \"args\": [..]}} calls",
-                        path.display(),
-                        i + 1
-                    );
-                };
-                for (n, call) in calls.iter().enumerate() {
-                    let named = call["method"].as_str().is_some_and(|m| !m.is_empty());
-                    if !named || !call["args"].is_array() {
-                        bail!(
-                            "{}:{}: \"calls\"[{n}] must be {{\"method\": name, \"args\": [..]}}",
-                            path.display(),
-                            i + 1
-                        );
-                    }
-                }
-                case["module"] = Value::String(module_for(&c.file)?);
-                cases.push(case);
-                continue;
+        for case in parse_inputs(opts, manifest, &text, |n| format!("{}:{n}", path.display()))? {
+            if case.get("class").is_none() {
+                inputs.push(case.clone());
             }
-            let Some(name) = case["fn"].as_str().filter(|s| !s.is_empty()) else {
-                bail!("{}:{}: \"fn\" is missing", path.display(), i + 1);
-            };
-            let Some(f) = manifest.exports.iter().find(|f| f.name == name) else {
-                bail!(
-                    "{}:{}: {}",
-                    path.display(),
-                    i + 1,
-                    unknown_function(manifest, name)
-                );
-            };
-            if !case["args"].is_array() {
-                bail!(
-                    "{}:{}: \"args\" must be an array of arguments",
-                    path.display(),
-                    i + 1
-                );
-            }
-            let has_kwargs = match &case["kwargs"] {
-                Value::Null => false,
-                Value::Object(m) => !m.is_empty(),
-                _ => true,
-            };
-            if has_kwargs
-                && !matches!(
-                    manifest.language,
-                    crate::lang::Lang::Python | crate::lang::Lang::Ruby
-                )
-            {
-                bail!(
-                    "{}:{}: \"kwargs\" is only for Python and Ruby, and this unit is {}: pass these arguments in \"args\"",
-                    path.display(),
-                    i + 1,
-                    manifest.language.name()
-                );
-            }
-            if !matches!(&case["kwargs"], Value::Null | Value::Object(_)) {
-                bail!(
-                    "{}:{}: \"kwargs\" must be an object of argument names to values",
-                    path.display(),
-                    i + 1
-                );
-            }
-            if matches!(case.get("kwargs"), Some(Value::Null))
-                && let Some(obj) = case.as_object_mut()
-            {
-                obj.remove("kwargs");
-            }
-            case["module"] = Value::String(module_for(&f.file)?);
-            inputs.push(case.clone());
             cases.push(case);
         }
     }
@@ -439,7 +356,117 @@ pub(crate) fn generate_cases_salted(
         traps,
         regex_functions,
         nested,
+        decoded,
     })
+}
+
+/// The module a case of `file` is imported from: `--module` when given, else the file in the
+/// original's repository.
+fn module_path(opts: &RecordOptions, manifest: &Manifest, file: &str) -> Result<String> {
+    let path = match opts.module {
+        Some(m) => m
+            .canonical()
+            .with_context(|| format!("resolving {}", m.display()))?,
+        None => manifest.root.join(file),
+    };
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Cases from lines in the `record --inputs` format (`{"fn": .., "args": [..]}`, `kwargs`, and
+/// `class` lines), each checked against the unit and given its module. `at(n)` names line `n`
+/// (from 1) in errors. `fuzz --generator` reads its command's output with this too.
+pub(crate) fn parse_inputs(
+    opts: &RecordOptions,
+    manifest: &Manifest,
+    text: &str,
+    at: impl Fn(usize) -> String,
+) -> Result<Vec<Value>> {
+    let module_for = |file: &str| module_path(opts, manifest, file);
+    let mut cases = Vec::new();
+    for (i, line) in crate::lang::without_bom(text)
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let mut case: Value = parse_deep(line).with_context(|| {
+            format!(
+                "{} (values use the record codec: {{\"$undefined\": true}}, {{\"$num\": \"NaN\"}}, \
+                 and {{\"$utf16\": [code units]}} for strings with lone surrogates)",
+                at(i + 1)
+            )
+        })?;
+        if let Some(class) = case["class"].as_str() {
+            let Some(c) = manifest.classes.iter().find(|c| c.name == class) else {
+                bail!("{}: {}", at(i + 1), unknown_class(manifest, class));
+            };
+            // The drivers read `ctor` and `calls` as arrays; a line without them would record
+            // the driver's own error as if the original had thrown it.
+            if !case["ctor"].is_array() {
+                bail!(
+                    "{}: \"ctor\" must be an array of constructor arguments",
+                    at(i + 1)
+                );
+            }
+            let Some(calls) = case["calls"].as_array() else {
+                bail!(
+                    "{}: \"calls\" must be an array of {{\"method\": name, \"args\": [..]}} calls",
+                    at(i + 1)
+                );
+            };
+            for (n, call) in calls.iter().enumerate() {
+                let named = call["method"].as_str().is_some_and(|m| !m.is_empty());
+                if !named || !call["args"].is_array() {
+                    bail!(
+                        "{}: \"calls\"[{n}] must be {{\"method\": name, \"args\": [..]}}",
+                        at(i + 1)
+                    );
+                }
+            }
+            case["module"] = Value::String(module_for(&c.file)?);
+            cases.push(case);
+            continue;
+        }
+        let Some(name) = case["fn"].as_str().filter(|s| !s.is_empty()) else {
+            bail!("{}: \"fn\" is missing", at(i + 1));
+        };
+        let Some(f) = manifest.exports.iter().find(|f| f.name == name) else {
+            bail!("{}: {}", at(i + 1), unknown_function(manifest, name));
+        };
+        if !case["args"].is_array() {
+            bail!("{}: \"args\" must be an array of arguments", at(i + 1));
+        }
+        let has_kwargs = match &case["kwargs"] {
+            Value::Null => false,
+            Value::Object(m) => !m.is_empty(),
+            _ => true,
+        };
+        if has_kwargs
+            && !matches!(
+                manifest.language,
+                crate::lang::Lang::Python | crate::lang::Lang::Ruby
+            )
+        {
+            bail!(
+                "{}: \"kwargs\" is only for Python and Ruby, and this unit is {}: pass these arguments in \"args\"",
+                at(i + 1),
+                manifest.language.name()
+            );
+        }
+        if !matches!(&case["kwargs"], Value::Null | Value::Object(_)) {
+            bail!(
+                "{}: \"kwargs\" must be an object of argument names to values",
+                at(i + 1)
+            );
+        }
+        if matches!(case.get("kwargs"), Some(Value::Null))
+            && let Some(obj) = case.as_object_mut()
+        {
+            obj.remove("kwargs");
+        }
+        case["module"] = Value::String(module_for(&f.file)?);
+        cases.push(case);
+    }
+    Ok(cases)
 }
 
 /// `--module` names a JS module the original is imported from, so only a TS/JS crate can
@@ -621,6 +648,7 @@ pub fn record_allowing_dropped(opts: &RecordOptions, allowed: usize) -> Result<R
         traps,
         regex_functions,
         nested,
+        decoded,
     } = generate_cases(opts, &manifest)?;
     check_original(opts.module, &manifest)?;
 
@@ -658,7 +686,11 @@ pub fn record_allowing_dropped(opts: &RecordOptions, allowed: usize) -> Result<R
         );
     }
     refuse_recorded_secrets(&out, previous, unicode_env())?;
-    let coverage = crate::recording::node_coverage(&coverage_dir, &manifest);
+    let coverage = if manifest.language == crate::lang::Lang::Python {
+        crate::recording::python_coverage(&coverage_dir, &manifest)
+    } else {
+        crate::recording::node_coverage(&coverage_dir, &manifest)
+    };
     if let Some(fingerprint) = &fingerprint {
         crate::recording::save_recorded_from(
             opts.crate_dir,
@@ -674,6 +706,7 @@ pub fn record_allowing_dropped(opts: &RecordOptions, allowed: usize) -> Result<R
     }
     let mut outcome = summarize(opts, &out, traps, regex_functions, coverage)?;
     outcome.nested = nested;
+    outcome.decoded = decoded;
     outcome.pinned = crate::pin::load(opts.crate_dir)?.filter(|_| crate::pin::supported(&manifest));
     outcome.generated = generated;
     outcome.dropped = dropped;
@@ -802,6 +835,7 @@ pub fn record_android(opts: &RecordOptions, device: Option<&str>) -> Result<Reco
         traps,
         regex_functions,
         nested,
+        decoded,
     } = generate_cases(opts, &manifest)?;
     let _ = std::fs::remove_file(opts.crate_dir.join(WORK_DIR).join(TIMED_OUT));
     let out = crate::android_device::record(opts.crate_dir, &manifest, &cases, device)?;
@@ -816,6 +850,7 @@ pub fn record_android(opts: &RecordOptions, device: Option<&str>) -> Result<Reco
     }
     let mut outcome = summarize(opts, &out, traps, regex_functions, None)?;
     outcome.nested = nested;
+    outcome.decoded = decoded;
     Ok(outcome)
 }
 
@@ -857,6 +892,7 @@ fn summarize(
         nested: 0,
         per_function,
         regex_functions,
+        decoded: Vec::new(),
         timed_out: timed_out
             .iter()
             .map(|c| serde_json::json!({ "fn": c["fn"].clone(), "args": c["args"].clone() }))
@@ -1020,7 +1056,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
                 bail!(
                     "no built library in {} (run `rust-anything build {}` first)",
                     crate_dir.display(),
-                    crate_dir.display()
+                    crate::app::cli_path(crate_dir)
                 );
             }
         }
@@ -1031,7 +1067,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
                 bail!(
                     "no built library in {} (run `rust-anything build {}` first)",
                     pkg.display(),
-                    crate_dir.display()
+                    crate::app::cli_path(crate_dir)
                 );
             }
         }
@@ -1042,7 +1078,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
                 bail!(
                     "no built library in {} (run `rust-anything build {}` first)",
                     dir.display(),
-                    crate_dir.display()
+                    crate::app::cli_path(crate_dir)
                 );
             }
         }
@@ -1059,7 +1095,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
             bail!(
                 "no built library in {} (run `rust-anything build {}` first)",
                 crate_dir.join("php").display(),
-                crate_dir.display()
+                crate::app::cli_path(crate_dir)
             );
         }
         Kind::Ffi
@@ -1069,7 +1105,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
             bail!(
                 "no built library in {} (run `rust-anything build {}` first)",
                 crate_dir.join("cs").display(),
-                crate_dir.display()
+                crate::app::cli_path(crate_dir)
             );
         }
         Kind::Ffi
@@ -1079,7 +1115,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
             bail!(
                 "no built library in {} (run `rust-anything build {}` first)",
                 crate_dir.join("ps").display(),
-                crate_dir.display()
+                crate::app::cli_path(crate_dir)
             );
         }
         Kind::Ffi
@@ -1089,7 +1125,7 @@ pub(crate) fn ensure_built(crate_dir: &Path, manifest: &Manifest) -> Result<()> 
             bail!(
                 "no built library in {} (run `rust-anything build {}` first)",
                 crate_dir.join("swift").display(),
-                crate_dir.display()
+                crate::app::cli_path(crate_dir)
             );
         }
         _ => {}
@@ -1247,7 +1283,8 @@ pub fn build(crate_dir: &Path) -> Result<PathBuf> {
                     .arg(crate_dir.join("Cargo.toml"))
                     .env("CARGO_TARGET_DIR", &target.dir),
                 "cargo build",
-            )?;
+            )
+            .map_err(explain_libnode)?;
             let lib = manifest.lib_name();
             let release = target.dir.join("release");
             let built = [
@@ -1657,6 +1694,26 @@ fn ignores_key_order(opts: &DiffOptions) -> bool {
     opts.ignore_key_order || Manifest::load(opts.crate_dir).is_ok_and(|m| m.ignore_key_order)
 }
 
+/// What a driver compares of a thrown error: `messages` when `record --messages` saved it, else
+/// `classes`.
+pub(crate) fn error_text(crate_dir: &Path) -> &'static str {
+    if Manifest::load(crate_dir).is_ok_and(|m| m.messages) {
+        "messages"
+    } else {
+        "classes"
+    }
+}
+
+/// Passes [`error_text`] to a compiled driver as `RUST_ANYTHING_MESSAGES=1`, and clears a value
+/// the caller's environment set.
+pub(crate) fn pass_error_text(cmd: &mut Command, m: &Manifest) {
+    if m.messages {
+        cmd.env("RUST_ANYTHING_MESSAGES", "1");
+    } else {
+        cmd.env_remove("RUST_ANYTHING_MESSAGES");
+    }
+}
+
 /// The first mismatches a diff reports.
 const SHOWN_MISMATCHES: usize = 20;
 
@@ -1913,7 +1970,7 @@ pub(crate) fn diff_exact_within(
             "{} is older than the crate's sources, so diff would test the previous port; run \
              `rust-anything build {}` first",
             built.display(),
-            opts.crate_dir.display()
+            crate::app::cli_path(opts.crate_dir)
         );
     }
     if let Ok(manifest) = Manifest::load(opts.crate_dir)
@@ -2016,7 +2073,8 @@ pub(crate) fn diff_exact_within(
         .args(opts.node_args)
         .arg(&script)
         .args([&module, &cases, &out])
-        .arg(flag);
+        .arg(flag)
+        .arg(error_text(opts.crate_dir));
     crate::pin::apply(&mut cmd, opts.crate_dir)?;
     crate::enable::original_only(&mut cmd, &Manifest::load(opts.crate_dir)?);
     if opts.module.is_some() {
@@ -3331,7 +3389,7 @@ pub(crate) fn read_result(crate_dir: &Path, out: &Path, what: &str) -> Result<Di
             "{what} wrote no result this run, so nothing was compared. The port or the original \
              probably ended the process (exit, abort) before the driver finished; run \
              `rust-anything diff {}` again after fixing it",
-            crate_dir.display()
+            crate::app::cli_path(crate_dir)
         )
     })?;
     let _ = std::fs::remove_file(out);
@@ -3354,7 +3412,7 @@ pub(crate) fn check_counts(crate_dir: &Path, outcome: &DiffOutcome, what: &str) 
         outcome.passed,
         outcome.failed,
         outcome.total,
-        crate_dir.display()
+        crate::app::cli_path(crate_dir)
     );
     Ok(())
 }
@@ -3395,6 +3453,43 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// napi-rs's build script panics with this when a build for a `windows-gnu` target finds no
+/// `libnode.dll` to link (in `LIBNODE_PATH`, `LIBPATH` or `PATH`). Only MSYS2's Node ships one,
+/// not the Node.js installer, and builds for `windows-msvc` need none.
+const NO_LIBNODE: &str = "libnode.dll not found";
+
+/// A napi build that failed for want of `libnode.dll` gets the way out added, since napi-rs's
+/// panic names only the file.
+fn explain_libnode(err: anyhow::Error) -> anyhow::Error {
+    explain_libnode_with(err, std::env::var("RUSTUP_TOOLCHAIN").ok().as_deref())
+}
+
+/// [`explain_libnode`] with the `RUSTUP_TOOLCHAIN` the build ran under: one that names a GNU
+/// toolchain overrides `rustup default`, so the fix says to change it too.
+fn explain_libnode_with(err: anyhow::Error, rustup_toolchain: Option<&str>) -> anyhow::Error {
+    if !err.to_string().contains(NO_LIBNODE) {
+        return err;
+    }
+    let build_tools = crate::doctor::install_command("cc")
+        .map(|fix| format!("{fix}\n"))
+        .unwrap_or_default();
+    let toolchain = rustup_toolchain
+        .filter(|t| t.contains("gnu"))
+        .map(|t| {
+            format!(
+                "\nRUSTUP_TOOLCHAIN is set to `{t}`, which overrides the default: unset it, or set \
+                 it to stable-msvc"
+            )
+        })
+        .unwrap_or_default();
+    anyhow::anyhow!(
+        "{err}\n\nnapi-rs links a build for a `windows-gnu` Rust target against libnode.dll, which \
+         only MSYS2's Node ships, not the Node.js installer. Build with the MSVC toolchain \
+         instead, or bridge a new crate with `--kind wasm --name <name>` and record it again.\n\
+         fix: {build_tools}rustup default stable-msvc{toolchain}"
+    )
 }
 
 /// The names of a unit's exports, sorted and without repeats.
@@ -3456,8 +3551,6 @@ fn unknown_class(manifest: &Manifest, class: &str) -> String {
     }
 }
 
-/// Python keyword-only parameters (after `*`) are passed by name: they move from `args` into
-/// `kwargs`, and an omitted (`undefined`) one is left out.
 /// Integral float arguments of `number` parameters, as ints.
 fn intify(params: &[crate::ts::exports::Param], args: &mut Value) {
     let Some(items) = args.as_array_mut() else {
@@ -3475,6 +3568,8 @@ fn intify(params: &[crate::ts::exports::Param], args: &mut Value) {
     }
 }
 
+/// Python keyword-only parameters (after `*`) are passed by name: they move from `args` into
+/// `kwargs`, and an omitted (`undefined`) one is left out.
 fn split_keyword_only(params: &[crate::ts::exports::Param], case: &mut Value) {
     if !params.iter().any(|p| p.keyword_only) {
         return;
@@ -3919,7 +4014,7 @@ const DIFF_JS: &str = r#"
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const [modulePath, casesPath, outPath, keyOrder] = process.argv.slice(2)
+const [modulePath, casesPath, outPath, keyOrder, errorText] = process.argv.slice(2)
 const loaded = await import(pathToFileURL(modulePath).href)
 const mod = { ...(loaded.default && typeof loaded.default === 'object' ? loaded.default : {}), ...loaded }
 const cases = readFileSync(casesPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
@@ -3946,10 +4041,11 @@ const scenario = async (Class, c) => {
   return results
 }
 // A recorded error without a class (a recording from before classes were kept) agrees with any
-// non-panic error; those cases are counted, so the verdict can say so.
+// non-panic error; those cases are counted, so the verdict can say so. With `record --messages`
+// the message must be the recorded one too.
 const errorsAgree = (want, got) => {
   if (want.error_type === undefined) summary.untyped_errors++
-  return !got.error.startsWith('Rust panic:') && errorTypeOk(want.error_type, got.error_type)
+  return !got.error.startsWith('Rust panic:') && errorTypeOk(want.error_type, got.error_type) && (errorText !== 'messages' || got.error === want.error)
 }
 const stepsMatch = (want, got) => want.length === got.length && want.every((w, i) =>
   ('error' in w && 'error' in got[i] && errorsAgree(w, got[i])) || ('ok' in w && 'ok' in got[i] && same(w.ok, got[i].ok, keyOrder === 'sort')))
@@ -4005,8 +4101,8 @@ for (const [index, c] of cases.entries()) {
     if ('args_after' in c) expected.args_after = c.args_after
     if ('stdout' in c) expected.stdout = c.stdout
   }
-  // Both sides throwing counts as agreement when the error classes agree: messages are not part
-  // of the contract, a Rust panic is never an agreeing error. A call must also leave its arguments
+  // Both sides throwing counts as agreement when the error classes agree (and the messages, under
+  // `record --messages`); a Rust panic is never an agreeing error. A call must also leave its arguments
   // and its output as the original did, whether it returned or threw.
   const sameEffects = !c.post || actual.missing || (same(expected.args_after ?? null, actual.args_after ?? null, keyOrder === 'sort') && (expected.stdout ?? '') === (actual.stdout ?? ''))
   const pass = sameEffects && (('error' in expected && 'error' in actual && errorsAgree(expected, actual)) || ('ok' in expected && 'ok' in actual && same(expected.ok, actual.ok, keyOrder === 'sort')))
@@ -4882,6 +4978,72 @@ mod unknown_name_tests {
             unknown_class(&unit(&["add"], &[], &[]), "Cnt"),
             "`Cnt` is not a ported class of this unit, which has no ported classes"
         );
+    }
+}
+
+#[cfg(test)]
+mod libnode_tests {
+    use super::*;
+
+    #[test]
+    fn a_napi_build_without_libnode_gets_the_way_out() {
+        // What napi-rs 3's build script prints on `x86_64-pc-windows-gnu`, as `run` reports it.
+        let failed = anyhow::anyhow!(
+            "cargo build failed (exit code: 101):\n  thread 'main' panicked at napi-3.16.3\\build.rs:45:5:\n  \
+             libnode.dll not found in any search path\nwarning: build failed, waiting for other jobs to finish..."
+        );
+        let explained = explain_libnode_with(failed, None).to_string();
+        assert!(
+            explained.starts_with("cargo build failed (exit code: 101):"),
+            "{explained}"
+        );
+        assert!(
+            explained.contains("--kind wasm --name <name>"),
+            "{explained}"
+        );
+        // The Build Tools first, then the switch: following the `fix:` lines in order works.
+        let build_tools = crate::doctor::install_command("cc").unwrap();
+        assert!(
+            explained.ends_with(&format!("\nfix: {build_tools}\nrustup default stable-msvc")),
+            "{explained}"
+        );
+    }
+
+    #[test]
+    fn napi_s_other_libnode_panic_is_explained_too() {
+        let failed = anyhow::anyhow!(
+            "cargo build failed (exit code: 101):\n  libnode.dll not found in C:\\node"
+        );
+        assert!(
+            explain_libnode_with(failed, None)
+                .to_string()
+                .contains("rustup default stable-msvc")
+        );
+    }
+
+    #[test]
+    fn other_napi_build_failures_are_left_alone() {
+        let failed = anyhow::anyhow!("cargo build failed (exit code: 101):\nerror[E0308]");
+        assert_eq!(
+            explain_libnode_with(failed, None).to_string(),
+            "cargo build failed (exit code: 101):\nerror[E0308]"
+        );
+    }
+
+    #[test]
+    fn a_gnu_rustup_toolchain_override_is_named_in_the_fix() {
+        let failed = || anyhow::anyhow!("libnode.dll not found in any search path");
+        let gnu = explain_libnode_with(failed(), Some("stable-x86_64-pc-windows-gnu")).to_string();
+        assert!(
+            gnu.ends_with(
+                "\nrustup default stable-msvc\nRUSTUP_TOOLCHAIN is set to \
+                 `stable-x86_64-pc-windows-gnu`, which overrides the default: unset it, or set it \
+                 to stable-msvc"
+            ),
+            "{gnu}"
+        );
+        let msvc = explain_libnode_with(failed(), Some("stable-msvc")).to_string();
+        assert!(msvc.ends_with("\nrustup default stable-msvc"), "{msvc}");
     }
 }
 

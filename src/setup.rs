@@ -23,6 +23,10 @@ pub(crate) const SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../skills/rust-anything/whole-app.md"),
     ),
     (
+        "new-app.md",
+        include_str!("../skills/rust-anything/new-app.md"),
+    ),
+    (
         "languages/typescript.md",
         include_str!("../skills/rust-anything/languages/typescript.md"),
     ),
@@ -298,8 +302,13 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<()> {
 
 /// [`write`] for bytes that need not be text.
 pub(crate) fn write_bytes(path: &Path, text: &[u8]) -> Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    replace_bytes(&path, text)
+}
+
+/// Atomically replace the directory entry without resolving a symlink at `path`.
+pub(crate) fn replace_bytes(path: &Path, text: &[u8]) -> Result<()> {
     static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -717,6 +726,31 @@ pub fn text(r: &Report) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_file_of_the_skill_folder_is_installed() {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, root, out);
+                } else {
+                    let rel = path.strip_prefix(root).unwrap();
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/rust-anything");
+        let mut files = Vec::new();
+        walk(&root, &root, &mut files);
+        let installed: Vec<&str> = SKILL_FILES.iter().map(|(name, _)| *name).collect();
+        for file in files {
+            assert!(
+                installed.contains(&file.as_str()),
+                "{file} is not in SKILL_FILES"
+            );
+        }
+    }
+
     fn temp_home(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("rust-anything-setup-{name}-{}", std::process::id()));
@@ -864,6 +898,7 @@ mod tests {
             home.join(".codex/skills/rust-anything/whole-app.md")
                 .exists()
         );
+        assert!(home.join(".codex/skills/rust-anything/new-app.md").exists());
         for lang in ["typescript", "python", "powershell"] {
             assert!(
                 home.join(format!(".claude/skills/rust-anything/languages/{lang}.md"))

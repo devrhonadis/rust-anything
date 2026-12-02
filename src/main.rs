@@ -155,6 +155,14 @@ enum Cmd {
         /// Save "keep the original's key order", undoing an earlier `--ignore-key-order`.
         #[arg(long, overrides_with = "ignore_key_order")]
         no_ignore_key_order: bool,
+        /// Compare error messages as well as error classes, now and in every later `diff` and
+        /// `gate`. Off by default: a thrown error matches on its class only. `--no-messages` saves
+        /// the opposite.
+        #[arg(long, overrides_with = "no_messages")]
+        messages: bool,
+        /// Save "compare errors by class only", undoing an earlier `--messages`.
+        #[arg(long, overrides_with = "messages")]
+        no_messages: bool,
         /// Also record every call the original's own test suite makes to the unit's functions:
         /// `--from-tests -- npx jest` (TS/JS, any runner) or `-- pytest` (Python).
         #[arg(long)]
@@ -298,6 +306,11 @@ enum Cmd {
         /// (Linux) or sandbox-exec (macOS) is missing rather than fuzzing unsandboxed.
         #[arg(long)]
         sandbox: bool,
+        /// Command that prints each round's inputs in `record --inputs` format, in place of the
+        /// built-in generator. It runs with `RUST_ANYTHING_SEED` (the round's seed) and
+        /// `RUST_ANYTHING_CASES` set; a non-zero exit or a bad line fails the run.
+        #[arg(long, value_name = "COMMAND")]
+        generator: Option<String>,
         /// Print the machine-readable report as JSON.
         #[arg(long)]
         json: bool,
@@ -975,6 +988,9 @@ enum AppCmd {
         /// crate with the public API (found by default when there is no main and no server).
         #[arg(long)]
         library: bool,
+        /// Subcommands for the front door (skips command inference). Repeatable or comma-separated.
+        #[arg(long = "command", visible_alias = "commands", value_delimiter = ',')]
+        commands: Vec<String>,
         /// Print the machine-readable report as JSON.
         #[arg(long)]
         json: bool,
@@ -1133,16 +1149,24 @@ fn counted(n: usize, word: &str) -> String {
 
 /// What `app record` prints when it finishes: every count singular for one, so a one-trap
 /// recording does not say "1 traps".
+#[allow(clippy::too_many_arguments)]
 fn recorded_summary(
     cases: usize,
     dir: &std::path::Path,
     examples: usize,
     inputs: usize,
+    duplicates: usize,
     no_args: usize,
     traps: usize,
     dropped: Option<usize>,
 ) -> String {
     let mut parts = format!("{examples} from examples, {inputs} from inputs");
+    if duplicates > 0 {
+        parts.push_str(&format!(
+            ", {} skipped",
+            counted(duplicates, "duplicate input")
+        ));
+    }
     if no_args > 0 {
         parts.push_str(&format!(", {} with no arguments", counted(no_args, "run")));
     }
@@ -1325,6 +1349,8 @@ fn run() -> Result<ExitCode> {
             allow_large_tolerance,
             ignore_key_order,
             no_ignore_key_order,
+            messages,
+            no_messages,
             from_tests,
             test_command,
             profile,
@@ -1354,8 +1380,11 @@ fn run() -> Result<ExitCode> {
             let float_tolerance = float_tolerance
                 .map(|t| rust_anything::tolerance::check_bounded(t, allow_large_tolerance))
                 .transpose()?;
+            let mut _run_inputs = rust_anything::from_tests::RunInputsGuard::new(&crate_dir);
+            let mut captured_inputs = None;
             let inputs = if from_tests {
                 let c = rust_anything::from_tests::capture(&crate_dir, &test_command)?;
+                _run_inputs.track(&c.inputs);
                 let total_calls = c.per_function.values().sum::<usize>();
                 let call_noun = if total_calls == 1 { "call" } else { "calls" };
                 say!(
@@ -1373,15 +1402,24 @@ fn run() -> Result<ExitCode> {
                 for s in &c.skipped {
                     say!("  not captured: {s}");
                 }
-                Some(rust_anything::from_tests::with_own_inputs(
+                if let Some(notice) = c.capped_notice() {
+                    say!("  {notice}");
+                }
+                let combined = rust_anything::from_tests::with_own_inputs(
                     &crate_dir,
                     inputs.as_deref(),
                     &c.inputs,
-                )?)
+                )?;
+                _run_inputs.track(&combined);
+                captured_inputs = Some(c.inputs);
+                Some(combined)
             } else {
                 inputs
             };
             let _lock = rust_anything::fuzz::RecordingLock::take_recovered(&crate_dir)?;
+            if let Some(captured) = &captured_inputs {
+                rust_anything::from_tests::publish_test_inputs(&crate_dir, captured)?;
+            }
             let settings = rust_anything::recording::Settings::save(&crate_dir)?;
             let recorded = (|| {
                 if let Some(t) = float_tolerance {
@@ -1392,6 +1430,11 @@ fn run() -> Result<ExitCode> {
                 if ignore_key_order || no_ignore_key_order {
                     let mut manifest = bridge::Manifest::load(&crate_dir)?;
                     manifest.ignore_key_order = ignore_key_order;
+                    manifest.save(&crate_dir)?;
+                }
+                if messages || no_messages {
+                    let mut manifest = bridge::Manifest::load(&crate_dir)?;
+                    manifest.messages = messages;
                     manifest.save(&crate_dir)?;
                 }
                 if (pin_clock || no_pin_clock)
@@ -1509,6 +1552,13 @@ fn run() -> Result<ExitCode> {
                 .and_then(rust_anything::recording::coverage_line)
             {
                 say!("Coverage: {line}");
+            }
+            if !outcome.decoded.is_empty() {
+                say!(
+                    "Decoded inside: {}: {}",
+                    outcome.decoded.join(", "),
+                    rust_anything::ts::scan::DECODED_INPUT_ADVICE
+                );
             }
         }
         Cmd::Refresh { crate_dir, batch } => {
@@ -1639,6 +1689,9 @@ fn run() -> Result<ExitCode> {
                 say!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 say!("{}", loosening.line());
+                if let Some(line) = loosening.messages_line() {
+                    say!("{line}");
+                }
                 for note in &d.notes {
                     say!("Note: {note}");
                 }
@@ -1678,10 +1731,9 @@ fn run() -> Result<ExitCode> {
                 }
                 for e in &d.stale_known {
                     say!(
-                        "Known diff no longer happens, remove it from {}: {}({})",
+                        "Known diff no longer happens, remove it from {}: {}",
                         rust_anything::recording::KNOWN_DIFFS,
-                        e["fn"].as_str().unwrap_or_default(),
-                        e.get("args").unwrap_or(&e["case"])
+                        rust_anything::recording::entry_label(e)
                     );
                 }
                 if !d.missing.is_empty() {
@@ -1732,6 +1784,7 @@ fn run() -> Result<ExitCode> {
             keep,
             resolve_from,
             sandbox,
+            generator,
             json,
             node_args,
         } => {
@@ -1758,6 +1811,7 @@ fn run() -> Result<ExitCode> {
                 resolve_from: resolve_from.as_deref(),
                 node_args: &node_args,
                 sandbox,
+                generator: generator.as_deref(),
             })?;
             if json {
                 say!("{}", serde_json::to_string_pretty(&f)?);
@@ -2007,7 +2061,7 @@ fn run() -> Result<ExitCode> {
                 say!(
                     "{}=original (or RUST_ANYTHING_MODE=old) runs the original for one run; `rust-anything disable {}` removes the block.",
                     on.switch,
-                    crate_dir.display()
+                    rust_anything::app::cli_path(&crate_dir)
                 );
             }
         }
@@ -2570,6 +2624,9 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                 say!("{}", serde_json::to_string_pretty(&outcome)?);
                 return Ok(ExitCode::SUCCESS);
             }
+            if let Some(note) = &outcome.trycmd_test {
+                say!("{note}");
+            }
             say!(
                 "{}",
                 recorded_summary(
@@ -2577,11 +2634,23 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                     &outcome.dir,
                     outcome.examples,
                     outcome.inputs,
+                    outcome.duplicate_inputs.len(),
                     outcome.no_args,
                     outcome.traps,
                     (outcome.traps_dropped > 0).then_some(outcome.traps_dropped)
                 )
             );
+            if !outcome.duplicate_inputs.is_empty() {
+                say!(
+                    "Duplicate inputs (the same arguments, stdin, environment and files as the case in parentheses; not recorded again): {}",
+                    outcome.duplicate_inputs.join(", ")
+                );
+            }
+            if let Some(last) = &outcome.same_failure {
+                say!(
+                    "Warning: every case failed with the same exit code and the same error, which ends `{last}`: the original may never have run. Check the command (a missing module, a wrong path) before porting against this recording."
+                );
+            }
             for (kind, what) in [
                 (
                     app::NoiseKind::Lines,
@@ -2717,7 +2786,7 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                     say!(
                         "Kept: {} (`rust-anything app record --inputs {}` makes them cases)",
                         inputs.display(),
-                        inputs.display()
+                        rust_anything::app::cli_path(inputs)
                     );
                 }
             }
@@ -2729,12 +2798,14 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
             repo,
             no_check,
             library,
+            commands,
             json,
         } => {
             let outcome = front_door::front_door(&front_door::FrontDoorOptions {
                 repo: &repo,
                 library,
                 check: !no_check,
+                commands: &commands,
             })?;
             if json {
                 say!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -2773,23 +2844,26 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                 for file in &outcome.files {
                     say!("  {file}");
                 }
+                for note in &outcome.notes {
+                    say!("- {note}");
+                }
                 if let Some(replay) = &outcome.replay {
                     say_replay(replay);
                 }
                 if !outcome.api.is_empty() {
                     say!(
                         "Every export is still only in the original. After a unit's crate (from `bridge`) passes gate: rust-anything app wire {} <unit crate>",
-                        repo.display()
+                        rust_anything::app::cli_path(&repo)
                     );
                 } else if outcome.routes.is_empty() {
                     say!(
                         "Every command runs the original. After a unit passes gate: rust-anything app wire {} <unit> --command <name>",
-                        repo.display()
+                        rust_anything::app::cli_path(&repo)
                     );
                 } else {
                     say!(
                         "Every request goes to the original. After a unit passes gate: rust-anything app wire {} <unit> --route 'GET /path/{{param}}'",
-                        repo.display()
+                        rust_anything::app::cli_path(&repo)
                     );
                 }
             }
@@ -3129,20 +3203,29 @@ mod tests {
         // already singular.
         let dir = Path::new("/tmp/app-cases");
         assert_eq!(
-            recorded_summary(1, dir, 0, 0, 0, 1, None),
+            recorded_summary(1, dir, 0, 0, 0, 0, 1, None),
             "Recorded 1 case in /tmp/app-cases (0 from examples, 0 from inputs, 1 trap)"
         );
         assert_eq!(
-            recorded_summary(2, dir, 1, 1, 0, 61, None),
+            recorded_summary(2, dir, 1, 1, 0, 0, 61, None),
             "Recorded 2 cases in /tmp/app-cases (1 from examples, 1 from inputs, 61 traps)"
         );
         assert_eq!(
-            recorded_summary(1, dir, 0, 0, 0, 0, Some(1)),
+            recorded_summary(1, dir, 0, 0, 0, 0, 0, Some(1)),
             "Recorded 1 case in /tmp/app-cases (0 from examples, 0 from inputs, 0 traps, 1 trap dropped)"
         );
         assert_eq!(
-            recorded_summary(1, dir, 0, 0, 1, 0, None),
+            recorded_summary(1, dir, 0, 0, 0, 1, 0, None),
             "Recorded 1 case in /tmp/app-cases (0 from examples, 0 from inputs, 1 run with no arguments, 0 traps)"
+        );
+        // Input lines that repeat an earlier case are counted, not dropped without a word.
+        assert_eq!(
+            recorded_summary(3, dir, 0, 3, 17, 0, 0, None),
+            "Recorded 3 cases in /tmp/app-cases (0 from examples, 3 from inputs, 17 duplicate inputs skipped, 0 traps)"
+        );
+        assert_eq!(
+            recorded_summary(1, dir, 0, 1, 1, 0, 0, None),
+            "Recorded 1 case in /tmp/app-cases (0 from examples, 1 from inputs, 1 duplicate input skipped, 0 traps)"
         );
     }
 
@@ -3159,9 +3242,52 @@ mod tests {
             ),
             "No port rules yet in tests/fixtures/mini/rust/RULES.md. Add one with `rust-anything rules tests/fixtures/mini --add \"...\"`."
         );
+        // Single quotes for POSIX shells, double quotes on Windows, where cmd takes no others.
+        let quoted = if cfg!(windows) && std::env::var_os("MSYSTEM").is_none() {
+            "\"my repo\""
+        } else {
+            "'my repo'"
+        };
         assert_eq!(
             rules_empty_hint(Path::new("my repo"), Path::new("my repo/rust/RULES.md")),
-            "No port rules yet in my repo/rust/RULES.md. Add one with `rust-anything rules 'my repo' --add \"...\"`."
+            format!(
+                "No port rules yet in my repo/rust/RULES.md. Add one with `rust-anything rules {quoted} --add \"...\"`."
+            )
         );
+    }
+
+    #[test]
+    fn front_door_accepts_repeated_and_comma_commands() {
+        use clap::Parser;
+
+        for argv in [
+            vec![
+                "rust-anything",
+                "app",
+                "front-door",
+                ".",
+                "--command",
+                "check",
+                "--command",
+                "fmt",
+            ],
+            vec![
+                "rust-anything",
+                "app",
+                "front-door",
+                ".",
+                "--commands",
+                "check,fmt",
+            ],
+        ] {
+            let cli = super::Cli::try_parse_from(argv).unwrap();
+            let super::Cmd::App { command } = cli.command else {
+                panic!("expected app");
+            };
+            let super::AppCmd::FrontDoor { commands, .. } = *command else {
+                panic!("expected app front-door");
+            };
+            assert_eq!(commands, ["check", "fmt"]);
+        }
     }
 }

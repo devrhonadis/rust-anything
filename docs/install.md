@@ -22,7 +22,9 @@ Native Windows CI uses the `x86_64-pc-windows-msvc` Rust target. Install the sta
 toolchain and Visual Studio Build Tools with the **Desktop development with C++** workload; the
 C compiler and linker are required for C bridges and native Rust extensions. Install the runtime
 for the source language you are migrating. Python may be available as either `python3` or
-`python`; rust-anything detects both. The GNU Windows target is not exercised by CI.
+`python`; rust-anything detects both. The GNU Windows target is not exercised by CI. C units
+record and diff only on Linux or macOS (WSL on Windows): the C driver runs each case in a forked
+process, and Windows has no fork.
 
 Run the native bridge integration suite from a Developer PowerShell prompt:
 

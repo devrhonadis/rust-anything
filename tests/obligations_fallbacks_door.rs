@@ -79,6 +79,7 @@ fn build_door(root: &Path) -> PathBuf {
         repo: root,
         library: false,
         check: true,
+        commands: &[],
     })
     .unwrap();
     let replay = door.replay.expect("the front door was built and replayed");

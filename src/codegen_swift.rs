@@ -263,6 +263,12 @@ fileprivate struct RAParser {
     }
 }
 
+fileprivate func raQuote(_ s: String) -> String {
+    var out = ""
+    raQuote(s, &out)
+    return out
+}
+
 fileprivate func raQuote(_ s: String, _ out: inout String) {
     out += "\""
     for u in s.unicodeScalars {
@@ -500,11 +506,53 @@ pub fn wrapper(m: &Manifest) -> String {
     out
 }
 
+/// The bench half of the generated driver: called when a third argument names a minimum time. It repeats
+/// the recorded calls until that much time has passed and writes the mean nanoseconds per call, one entry
+/// per function, in the shape `harness::bench_rows` reads.
+const DRIVER_BENCH: &str = r#"
+        let minMs = Double(argv[3]) ?? 100
+        // One timing per function: the same function's recorded calls are repeated until it has had
+        // `minMs` of them, so a slow case cannot starve a fast one (review of #1052).
+        var byName: [String: [[RAJSON]]] = [:]
+        for c in cases {
+            guard case .object(let fields) = c else { continue }
+            var name = ""
+            var args: [RAJSON] = []
+            for (k, v) in fields {
+                if k == "fn", case .string(let s) = v { name = s }
+                if k == "args", case .array(let xs) = v { args = xs }
+            }
+            byName[name, default: []].append(args)
+        }
+        var entries: [String] = []
+        for (name, argLists) in byName.sorted(by: { $0.key < $1.key }) {
+            let deadline = Date().addingTimeInterval(minMs / 1000.0)
+            var total = 0.0
+            var count = 0
+            repeat {
+                for args in argLists {
+                    let t0 = Date().timeIntervalSince1970
+                    _ = raCase(name, args)
+                    total += (Date().timeIntervalSince1970 - t0) * 1_000_000_000
+                    count += 1
+                }
+            } while Date() < deadline
+            let mean = total / Double(max(count, 1))
+            entries.append(raQuote(name) + ":{\"ns\":" + String(mean) + ",\"cases\":" + String(argLists.count) + "}")
+        }
+        let text = "{" + entries.joined(separator: ",") + "}"
+        // `createFile` refuses a path that already exists (main created the output above), so the
+        // timings are written over it.
+        try? Data(text.utf8).write(to: URL(fileURLWithPath: argv[2]))
+        return
+"#;
+
 /// `main.swift` of the driver: reads a JSON array of cases, runs each, and writes one JSON line
 /// per case (`{"i": n, "ok": v}`, `{"i": n, "error": ..., "error_type": ...}`, or
 /// `{"i": n, "skip": true}` for arguments that do not convert). `rust` is the build with the
 /// wrapper, whose errors carry the port's type name.
 pub fn driver(m: &Manifest, rust: bool) -> String {
+    let bench = DRIVER_BENCH.trim_matches('\n');
     let mut arms = String::new();
     for (f, sig) in signatures(m) {
         let names: Vec<String> = (0..sig.params.len()).map(|i| format!("p{i}")).collect();
@@ -584,6 +632,7 @@ pub fn driver(m: &Manifest, rust: bool) -> String {
          var parser = RAParser(input)\n    \
          guard case .array(let cases) = try parser.parse() else {{ throw RAJSONError(\"the cases are not a JSON array\") }}\n    \
          FileManager.default.createFile(atPath: argv[2], contents: nil)\n    \
+         if argv.count > 3 {{\n{bench}\n    }}\n    \
          let progress = ProcessInfo.processInfo.environment[\"RUST_ANYTHING_PROGRESS\"]\n    \
          for (index, c) in cases.enumerated() {{\n        \
          if let p = progress {{ raAppend(p, \"\\(index)\\n\") }}\n        \
@@ -637,6 +686,7 @@ mod tests {
             allocator: Default::default(),
             float_tolerance: None,
             ignore_key_order: false,
+            messages: false,
             end_state: None,
         }
     }

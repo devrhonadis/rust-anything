@@ -625,13 +625,13 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "element_reference" => add(&mut facts, Risk::StringOffsets, node),
-        "binary" => {
+        "binary" | "operator_assignment" => {
             let op = node
                 .child_by_field_name("operator")
                 .map_or("", |o| text(o, source));
             match op {
-                "/" | "%" => add(&mut facts, Risk::DivisionSemantics, node),
-                "**" | "<<" => add(&mut facts, Risk::IntegerSemantics, node),
+                "/" | "%" | "/=" | "%=" => add(&mut facts, Risk::DivisionSemantics, node),
+                "**" | "<<" | "**=" | "<<=" => add(&mut facts, Risk::IntegerSemantics, node),
                 _ => {}
             }
         }
@@ -1447,5 +1447,18 @@ group :test {
         let fns = exports("lib/fmt.rb", src);
         assert_eq!(fns[0].params[0].ts_type, "unknown");
         assert_eq!(fns[1].params[0].ts_type, "number");
+    }
+
+    #[test]
+    fn scans_division_and_integer_operator_assignments() {
+        let facts = scan("x = a / b\nx /= 2\nx %= 3\ny = a ** b\ny **= 2\ny <<= 1\n");
+        assert_eq!(
+            facts.risks.get(&Risk::DivisionSemantics).map(Vec::as_slice),
+            Some(&[1, 2, 3][..])
+        );
+        assert_eq!(
+            facts.risks.get(&Risk::IntegerSemantics).map(Vec::as_slice),
+            Some(&[4, 5, 6][..])
+        );
     }
 }

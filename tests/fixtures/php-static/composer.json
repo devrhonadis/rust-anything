@@ -1,0 +1,13 @@
+{
+    "name": "acme/static-text",
+    "autoload": {
+        "files": [
+            "src/Words.php",
+            "src/Blend.php",
+            "src/Consts.php",
+            "src/Voided.php",
+            "src/Defined.php",
+            "src/Sibling.php"
+        ]
+    }
+}

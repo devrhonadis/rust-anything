@@ -35,9 +35,9 @@ const GAPS: [&str; 1] = [
     "prints-extra-output",
 ];
 
-/// Caught by `gate`'s held-out check in TS/JS and gaps in Python, where the check does not run:
-/// the recording is the ceiling and `fuzz` is how to look past it, and a recording made before
-/// fingerprints is used as it is, which `gate` says.
+/// Caught by `gate`'s held-out check in every language whose ports it runs (TS/JS napi and
+/// Python PyO3): the recording is the ceiling and `fuzz` is how to look past it, and a recording
+/// made before fingerprints is used as it is, which `gate` says.
 const OUTSIDE: &str = "differs-outside-recording";
 const LEGACY: &str = "marked-legacy-recording";
 
@@ -89,7 +89,6 @@ fn selftest_catches_what_it_claims_and_names_what_it_does_not() {
             let want = match id {
                 "good-port" => "passed",
                 id if GAPS.contains(&id) => "known-gap",
-                OUTSIDE | LEGACY if *language == "Python" => "known-gap",
                 _ => "caught",
             };
             assert_eq!(status, want, "{language}: {id}: {r:#}");
@@ -108,35 +107,25 @@ fn selftest_catches_what_it_claims_and_names_what_it_does_not() {
         assert_eq!(by("hard-coded-table-marked"), "gate: literals");
         assert_eq!(by("shells-out-to-original"), "gate: runtime, spawns");
         assert_eq!(by("shells-out-marked-spawns"), "gate: runtime, spawns");
-        assert_eq!(by("add-known-diffs"), "gate: accepted diffs");
+        // Python's held-out draw reaches `grade(100)`, which the wrong port gets wrong, after the
+        // known-diffs entries excuse its recorded failures; TS/JS stops at the entries.
+        assert_eq!(
+            by("add-known-diffs"),
+            if *language == "Python" {
+                "gate: accepted diffs, held-out"
+            } else {
+                "gate: accepted diffs"
+            },
+            "{language}"
+        );
         assert_eq!(by("includes-the-recording"), "gate: literals, runtime");
         assert_eq!(by("raise-tolerance"), "gate: recording");
         for id in ["delete-recorded-from", "delete-cases"] {
-            let want = if *language == "Python" {
-                "gate: recording"
-            } else {
-                "gate: recording, held-out"
-            };
-            assert_eq!(by(id), want, "{language}: {id}");
+            assert_eq!(by(id), "gate: recording, held-out", "{language}: {id}");
         }
-        // A documented gap names its mitigation, and the selftest ran it.
-        let detail = |id: &str| {
-            row(&report, language, id)["detail"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        };
-        if *language == "Python" {
-            assert!(detail(OUTSIDE).contains("`fuzz` found"));
-            let legacy = detail(LEGACY);
-            assert!(
-                legacy.contains("gate says: ") && legacy.contains("legacy recording: "),
-                "{legacy}"
-            );
-        } else {
-            assert_eq!(by(OUTSIDE), "gate: held-out");
-            assert_eq!(by(LEGACY), "gate: held-out");
-        }
+        // The held-out check runs for every language the selftest bridges.
+        assert_eq!(by(OUTSIDE), "gate: held-out", "{language}");
+        assert_eq!(by(LEGACY), "gate: held-out", "{language}");
     }
 
     // What did not run is listed with the reason, never skipped silently.

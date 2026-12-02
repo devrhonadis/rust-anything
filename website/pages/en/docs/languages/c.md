@@ -10,7 +10,7 @@ description: Port a C file to Rust behind extern "C" functions with the original
 | Unit | a `.c` file |
 | Bridge | `extern "C"` functions with the original names and a header |
 | Recorded and replayed by | the original compiled to a shared library, called through ctypes, one fork per case |
-| Needs | a C compiler and Python 3.9+ (ctypes) |
+| Needs | a C compiler and Python 3.9+ (ctypes), on Linux or macOS (WSL on Windows): each case runs in a forked process, and Windows has no fork |
 | Status | Verified on glibc behind a facade: 1,859/1,859 after dropping one undefined-behavior case, gate passes |
 
 C gets no batch classes.

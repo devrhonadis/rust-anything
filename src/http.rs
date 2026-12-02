@@ -2034,17 +2034,20 @@ pub(crate) fn record(
 
     let dir = app::cases_dir(repo).join(HTTP_DIR);
     let mut outcome = RecordOutcome {
+        trycmd_test: None,
         dir: dir.clone(),
         run: config.run.clone(),
         cases: 0,
         examples: counts[0],
         inputs: counts[1],
+        duplicate_inputs: Vec::new(),
         no_args: 0,
         traps: counts[2],
         traps_dropped,
         noisy: Vec::new(),
         noise: Vec::new(),
         unstable: Vec::new(),
+        same_failure: None,
         timed_out: Vec::new(),
         recorded: Vec::new(),
         skipped_examples: skipped_lines,

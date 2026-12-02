@@ -761,18 +761,10 @@ fn run_in(
         (out_reader.finish(), err_reader.finish())
     };
 
-    let mut cwd_forms = vec![work.to_string_lossy().into_owned()];
-    if let Ok(real) = work.canonical() {
-        cwd_forms.insert(0, real.to_string_lossy().into_owned());
-    }
+    let cwd_forms = cwd_forms(&work);
     let redact = |bytes: Vec<u8>| -> Vec<u8> {
         match String::from_utf8(bytes) {
-            Ok(mut text) => {
-                for form in &cwd_forms {
-                    text = text.replace(form.as_str(), "[CWD]");
-                }
-                text.into_bytes()
-            }
+            Ok(text) => redact_cwd(text, &cwd_forms).into_bytes(),
             Err(e) => e.into_bytes(),
         }
     };
@@ -1001,13 +993,156 @@ pub(crate) fn shell_quote(word: &str) -> String {
     }
 }
 
+/// Format a path for a suggested command. Keep a cmd-compatible spelling for simple Windows
+/// paths with backticks or typographic quotes when the hint previously printed them bare.
+pub fn cli_path(path: impl AsRef<Path>) -> String {
+    format_cli_word(&path.as_ref().to_string_lossy(), HintWord::BarePath)
+}
+
+pub(crate) fn quoted_cli_path(path: &Path) -> String {
+    format_cli_word(&path.to_string_lossy(), HintWord::QuotedPath)
+}
+
+pub(crate) fn cli_arg(word: &str) -> String {
+    format_cli_word(word, HintWord::Argument)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum HintWord {
+    BarePath,
+    QuotedPath,
+    Argument,
+}
+
+fn format_cli_word(word: &str, kind: HintWord) -> String {
+    let native_windows = cfg!(windows) && std::env::var_os("MSYSTEM").is_none();
+    cli_word(word, native_windows, kind)
+}
+
+/// Native Windows hints use PowerShell syntax. Prefer double quotes for ordinary paths with
+/// spaces so the same hint also works in cmd. Git Bash uses the POSIX form.
+fn cli_word(word: &str, native_windows: bool, kind: HintWord) -> String {
+    if !native_windows {
+        return shell_quote(word);
+    }
+    // A terminal separator describes a directory. The dot keeps the closing quote away from
+    // the backslash in the native argument parser (notably in Windows PowerShell 5.1).
+    if kind != HintWord::Argument && word.ends_with('\\') && !word.starts_with(r"\\?\") {
+        return cli_word(&format!("{word}."), true, kind);
+    }
+    let bare = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/:.-_+=".contains(c));
+    if bare {
+        word.to_string()
+    } else if word.contains(['"', '“', '”', '„', '`']) || word.ends_with('\\') {
+        // cmd reads PowerShell's single quotes literally. Preserve a previously bare argument
+        // only if it contains no whitespace, interpolation or command operators.
+        if kind == HintWord::BarePath
+            && !word.ends_with('`')
+            && word
+                .chars()
+                .all(|c| c.is_alphanumeric() || r"\/:._-+=“”„`".contains(c))
+        {
+            return word.to_owned();
+        }
+        powershell_literal(word)
+    } else if word.contains('$') {
+        // PowerShell expands $name inside double quotes. Leave each dollar just outside a
+        // quoted segment, where it cannot start a variable. cmd joins the same segments.
+        // Start with an unquoted prefix so PowerShell keeps all the pieces in one argument.
+        let plain = word
+            .find(|c: char| !c.is_alphanumeric() && !r"\/:._-".contains(c))
+            .unwrap_or(word.len());
+        // A backslash immediately before an opening quote escapes that quote in native argv.
+        let first = if word[plain..].starts_with('$') {
+            plain
+        } else {
+            word[..plain].trim_end_matches('\\').len()
+        };
+        let mut out = if first == 0 && !word.starts_with('$') {
+            if kind == HintWord::Argument || plain > 1 {
+                // A literal ID cannot gain a path prefix. Keep UNC and device prefixes intact.
+                return powershell_literal(word);
+            }
+            if plain == 1 {
+                // The quoted segment starts with the single root separator. A rooted dot
+                // anchors it without putting a backslash directly before the opening quote.
+                String::from(r"\.")
+            } else {
+                String::from("./")
+            }
+        } else {
+            word[..first].to_owned()
+        };
+        for (i, part) in word[first..].split('$').enumerate() {
+            if i != 0 {
+                out.push('$');
+            }
+            if i == 0 && part.is_empty() {
+                continue;
+            }
+            let body = part.trim_end_matches('\\');
+            out.push('"');
+            out.push_str(body);
+            out.push('"');
+            out.push_str(&part[body.len()..]);
+        }
+        out
+    } else {
+        format!("\"{word}\"")
+    }
+}
+
+fn powershell_literal(word: &str) -> String {
+    let mut literal = String::from("'");
+    for c in word.chars() {
+        if matches!(c, '\'' | '‘' | '’' | '‚' | '‛') {
+            literal.push('\'');
+        }
+        literal.push(c);
+    }
+    literal.push('\'');
+    literal
+}
+
 /// Format a repository path argument for CLI hints, omitted when the caller passed `.`.
 pub fn cli_root_arg(root: &Path) -> String {
     if root == Path::new(".") {
         String::new()
     } else {
-        format!(" {}", shell_quote(&root.display().to_string()))
+        format!(" {}", quoted_cli_path(root))
     }
+}
+
+/// The spellings of the case's folder that become `[CWD]`: resolved, as given, and each of those
+/// with its backslashes doubled.
+fn cwd_forms(work: &Path) -> Vec<String> {
+    let mut forms = vec![work.to_string_lossy().into_owned()];
+    if let Ok(real) = work.canonical() {
+        forms.insert(0, real.to_string_lossy().into_owned());
+    }
+    with_escaped_backslashes(forms)
+}
+
+/// `forms`, then each one that holds a `\` with it doubled, the way a JSON string or a JS error's
+/// `path` prints a Windows path.
+fn with_escaped_backslashes(mut forms: Vec<String>) -> Vec<String> {
+    let escaped: Vec<String> = forms
+        .iter()
+        .filter(|f| f.contains('\\'))
+        .map(|f| f.replace('\\', r"\\"))
+        .collect();
+    forms.extend(escaped);
+    forms
+}
+
+fn redact_cwd(mut text: String, forms: &[String]) -> String {
+    for form in forms {
+        text = text.replace(form.as_str(), "[CWD]");
+    }
+    text
 }
 
 /// The lines of `text`, each as it is: a `\r` stays, and a lone `\n` is one empty line, not none.
@@ -1920,11 +2055,18 @@ fn is_zero(n: &usize) -> bool {
 
 #[derive(Debug, Serialize)]
 pub struct RecordOutcome {
+    /// How the trycmd test in a lifted app was refreshed, or what to change by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trycmd_test: Option<String>,
     pub dir: PathBuf,
     pub run: Vec<String>,
     pub cases: usize,
     pub examples: usize,
     pub inputs: usize,
+    /// `--inputs` lines not recorded because an earlier case had the same arguments, stdin,
+    /// environment and files: each as `name (the case it repeats)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_inputs: Vec<String>,
     /// Runs with no arguments, recorded because no examples or inputs were found (the
     /// `no-args` case).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1940,6 +2082,11 @@ pub struct RecordOutcome {
     pub noise: Vec<Noise>,
     /// Cases whose exit code or written files differed between the two runs.
     pub unstable: Vec<String>,
+    /// Every case (two or more) failed with the same exit code and the same standard error: the
+    /// original most likely never ran (a missing module, a wrong path in the command). The last
+    /// line of that error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_failure: Option<String>,
     /// Cases not written: the original timed out or did not answer.
     pub timed_out: Vec<String>,
     /// The cases this recording wrote.
@@ -2129,6 +2276,26 @@ pub(crate) fn settle_text(
         }
         _ => (a.to_vec(), (a != b).then_some(NoiseKind::Values), true),
     }
+}
+
+/// The last line of the standard error every recorded case printed, when there are two or more
+/// and all failed the same way: same non-zero exit code, same error output.
+fn same_failure<'a>(mut recorded: impl Iterator<Item = &'a Recorded>) -> Option<String> {
+    let first = recorded.next()?;
+    let mut count = 1;
+    for rec in recorded {
+        if rec.status != first.status || rec.stderr != first.stderr {
+            return None;
+        }
+        count += 1;
+    }
+    let failed = !matches!(first.status, Status::Code(0));
+    let last = String::from_utf8_lossy(&first.stderr)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())?;
+    (count >= 2 && failed).then_some(last)
 }
 
 fn settle(norm: &Normalizers, case: &Case, one: &Run, two: &Run) -> Recorded {
@@ -2361,19 +2528,117 @@ impl Drop for PendingSnapshot {
     }
 }
 
+/// Per-repository lock held across `app::record`, so two concurrent records of one repository take
+/// turns instead of racing on `cases_dir` or `.pending` snapshots.
+struct AppRecordLock(Option<(std::fs::File, PathBuf)>);
+
+thread_local! {
+    static APP_RECORD_HELD: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl AppRecordLock {
+    fn take(repo: &Path) -> Result<Self> {
+        // Keep one lock even when two recorders have different temporary directories.
+        let lock_dir = repo.join("rust/.app-record");
+        std::fs::create_dir_all(&lock_dir)
+            .with_context(|| format!("creating {}", lock_dir.display()))?;
+        ensure!(
+            std::fs::symlink_metadata(&lock_dir)?.is_dir(),
+            "{} must be a directory",
+            lock_dir.display()
+        );
+        let path = lock_dir.join("app-record.lock");
+        if APP_RECORD_HELD.with(|held| held.borrow().iter().any(|p| p == &path)) {
+            return Ok(Self(None));
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if crate::mcp::cancelled() => {
+                    bail!("the wait for the app recording lock was stopped: the call was cancelled")
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+        Self::ignore_files(&lock_dir.join(".gitignore"))?;
+        APP_RECORD_HELD.with(|held| held.borrow_mut().push(path.clone()));
+        Ok(Self(Some((file, path))))
+    }
+
+    // The recording lock serializes repairs if a previous write stopped halfway.
+    fn ignore_files(path: &Path) -> Result<()> {
+        // replace_bytes stages the repair beside .gitignore using its process ID and sequence.
+        const RULES: &str =
+            "/.gitignore\n/app-record.lock\n/.gitignore.rust-anything.[0-9]*.[0-9]*.tmp\n";
+        match std::fs::File::create_new(path) {
+            Ok(mut file) => {
+                return file
+                    .write_all(RULES.as_bytes())
+                    .with_context(|| format!("writing {}", path.display()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+        }
+        ensure!(
+            std::fs::symlink_metadata(path)?.is_file(),
+            "{} must be a regular file",
+            path.display()
+        );
+        let mut content = std::fs::read(path)?;
+        let original_len = content.len();
+        for rule in RULES.lines().map(str::as_bytes) {
+            if content
+                .split(|&b| b == b'\n')
+                .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == rule)
+            {
+                continue;
+            }
+            if !content.is_empty() && !content.ends_with(b"\n") {
+                content.push(b'\n');
+            }
+            content.extend_from_slice(rule);
+            content.push(b'\n');
+        }
+        if content.len() != original_len {
+            crate::setup::replace_bytes(path, &content)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for AppRecordLock {
+    fn drop(&mut self) {
+        if let Some((file, path)) = self.0.take() {
+            let _ = file.unlock();
+            APP_RECORD_HELD.with(|held| {
+                let mut held = held.borrow_mut();
+                if let Some(pos) = held.iter().rposition(|p| p == &path) {
+                    held.remove(pos);
+                }
+            });
+        }
+    }
+}
+
 pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
     check_timeout(opts.timeout_secs)?;
     let repo = opts
         .repo
         .canonical()
         .with_context(|| format!("no folder {}", opts.repo.display()))?;
+    let _record_lock = AppRecordLock::take(&repo)?;
     let existing = Config::load(&repo)?;
-    // The names the last recording wrote, and whether it wrote them to `http/` or to the CLI
-    // folder: they are a recording's only in that folder.
-    let (previous, previous_http) = existing
-        .as_ref()
-        .map(|c| (c.recorded.clone(), c.http.is_some()))
-        .unwrap_or_default();
+    let previous_skips = crate::lift::previous_cases_test_skips(&repo, existing.as_ref());
     let run = if !opts.run.is_empty() {
         opts.run.to_vec()
     } else if let Some(c) = &existing {
@@ -2468,6 +2733,11 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
         config.fresh = c.fresh.clone();
     }
     let norm = Normalizers::new(&config)?;
+    // Even a partial recording publishes its new name and unordered cases. Refresh the lifted
+    // test at the same point for CLI and HTTP, before a timeout or snapshot error is returned.
+    let save_config = |config: &Config| {
+        crate::lift::save_record_config(&repo, config, existing.as_ref(), &previous_skips)
+    };
     if let Some(http) = &config.http {
         let snapshot = PendingSnapshot::take(
             &repo,
@@ -2477,29 +2747,10 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
                 .join(crate::http::FILES_DIR),
         )?;
         let mut outcome = crate::http::record(&repo, &config, &norm, opts, snapshot.path())?;
-        config.unordered = unordered_of(&outcome.noise);
-        let dropped = recording_dropped(&outcome);
-        let kept_before = if previous_http { &previous[..] } else { &[] };
-        drop_stale(
-            &mut outcome,
-            if dropped.is_some() { &[] } else { kept_before },
-        )?;
-        config.recorded = outcome.recorded.clone();
-        if dropped.is_some() {
-            for name in kept_before {
-                if !config.recorded.contains(name) {
-                    config.recorded.push(name.clone());
-                }
-            }
-        }
-        std::fs::write(
-            cases_dir(&repo).join(CONFIG_FILE),
-            serde_json::to_string_pretty(&config)? + "\n",
-        )?;
+        let dropped = update_recorded_cases(&mut config, existing.as_ref(), &mut outcome)?;
+        outcome.trycmd_test = save_config(&config)?;
         snapshot.commit()?;
-        if let Some(message) = dropped {
-            bail!("{message}");
-        }
+        check_recording_complete(dropped, outcome.trycmd_test.as_deref())?;
         if config.http.as_ref().is_some_and(|h| h.fresh.is_empty()) {
             let _ = std::fs::remove_dir_all(
                 cases_dir(&repo)
@@ -2516,11 +2767,12 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
         None => Vec::new(),
     };
     let mut planned: Vec<(String, Case)> = Vec::new();
-    let mut seen = BTreeSet::new();
+    // Each planned case's name by its key, so a repeated input can name the case it repeats.
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
     let mut taken = BTreeSet::new();
     let mut push = |prefix: &str, n: usize, given: Option<String>, case: Case| {
-        if !seen.insert(case.key()) {
-            return false;
+        if let Some(first) = seen.get(&case.key()) {
+            return Err(first.clone());
         }
         let base_name = match given {
             Some(g) if !given_slug(&g).is_empty() => given_slug(&g),
@@ -2530,27 +2782,41 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
             },
         };
         let name = reserve_case_name(&mut taken, base_name, n);
+        seen.insert(case.key(), name.clone());
         planned.push((name, case));
-        true
+        Ok(())
     };
     let mut bases = Vec::new();
     let mut counts = [0usize; 3];
     for case in examples {
-        if push("example", counts[0] + 1, None, case.clone()) {
+        if push("example", counts[0] + 1, None, case.clone()).is_ok() {
             counts[0] += 1;
             bases.push(case);
         }
     }
+    // An input line that repeats an earlier case (same arguments, stdin, environment and files)
+    // is not run again; the outcome names it and the case it repeats.
+    let mut duplicate_inputs = Vec::new();
     for (given, case) in inputs {
-        if push("input", counts[1] + 1, given, case.clone()) {
-            counts[1] += 1;
-            bases.push(case);
+        let label = given
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| match case.args.join(" ") {
+                joined if joined.is_empty() => "(no arguments)".to_string(),
+                joined => joined,
+            });
+        match push("input", counts[1] + 1, given, case.clone()) {
+            Ok(()) => {
+                counts[1] += 1;
+                bases.push(case);
+            }
+            Err(first) => duplicate_inputs.push(format!("{label} ({first})")),
         }
     }
     let mut no_args_fallback = false;
     if bases.is_empty() {
         let case = Case::new(Vec::new());
-        if push("example", 1, Some("no-args".to_string()), case.clone()) {
+        if push("example", 1, Some("no-args".to_string()), case.clone()).is_ok() {
             no_args_fallback = true;
         }
         bases.push(case);
@@ -2560,7 +2826,7 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
         let (traps, dropped) = trap_cases(&bases);
         traps_dropped = dropped;
         for case in traps {
-            if push("trap", counts[2] + 1, None, case) {
+            if push("trap", counts[2] + 1, None, case).is_ok() {
                 counts[2] += 1;
             }
         }
@@ -2606,17 +2872,20 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
     let dir = cases_dir(&repo);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut outcome = RecordOutcome {
+        trycmd_test: None,
         dir: dir.clone(),
         run: config.run.clone(),
         cases: 0,
         examples: counts[0],
         inputs: counts[1],
+        duplicate_inputs,
         no_args: 0,
         traps: counts[2],
         traps_dropped,
         noisy: Vec::new(),
         noise: Vec::new(),
         unstable: Vec::new(),
+        same_failure: None,
         timed_out: Vec::new(),
         recorded: Vec::new(),
         skipped_examples: Vec::new(),
@@ -2667,6 +2936,7 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
         "the recording holds the value of an environment variable whose name says it is a secret, in {}: it would be committed with the cases. Record with `env -u NAME` for each variable named, or change the inputs. Nothing was written",
         leaked.join(", ")
     );
+    outcome.same_failure = same_failure(settled.iter().map(|(_, _, rec)| rec));
     let mut meta = CaseMeta::load(&dir).unwrap_or_default().unwrap_or_default();
     meta.original = original_runtime(&repo, &config.run);
     for (name, case, rec) in settled {
@@ -2702,37 +2972,16 @@ pub fn record(opts: &RecordOptions) -> Result<RecordOutcome> {
             outcome.unstable.push(name.clone());
         }
     }
-    config.unordered = unordered_of(&outcome.noise);
-    // A recording that lost cases (one timed out, or none was written) must not also lose the
-    // ones recorded before: they stay, and the command fails so nobody reads it as complete.
-    let dropped = recording_dropped(&outcome);
-    let kept_before = if previous_http { &[] } else { &previous[..] };
-    drop_stale(
-        &mut outcome,
-        if dropped.is_some() { &[] } else { kept_before },
-    )?;
-    config.recorded = outcome.recorded.clone();
-    if dropped.is_some() {
-        for name in kept_before {
-            if !config.recorded.contains(name) && dir.join(format!("{name}.toml")).is_file() {
-                config.recorded.push(name.clone());
-            }
-        }
-    }
+    let dropped = update_recorded_cases(&mut config, existing.as_ref(), &mut outcome)?;
     for name in &outcome.stale {
         meta.cases.remove(name);
     }
     meta.cases
         .retain(|name, _| dir.join(format!("{name}.toml")).is_file());
-    std::fs::write(
-        dir.join(CONFIG_FILE),
-        serde_json::to_string_pretty(&config)? + "\n",
-    )?;
+    outcome.trycmd_test = save_config(&config)?;
     snapshot.commit()?;
     meta.save(&dir)?;
-    if let Some(message) = dropped {
-        bail!("{message}");
-    }
+    check_recording_complete(dropped, outcome.trycmd_test.as_deref())?;
     if config.fresh.is_empty() {
         let fresh_dir = dir.join(FRESH_DIR);
         let retained_reads = bases_read(&dir, &BTreeSet::new());
@@ -2894,6 +3143,46 @@ pub(crate) fn recording_dropped(outcome: &RecordOutcome) -> Option<String> {
     ))
 }
 
+fn check_recording_complete(dropped: Option<String>, note: Option<&str>) -> Result<()> {
+    match (dropped, note) {
+        (Some(message), Some(note)) => bail!("{message}\n{note}"),
+        (Some(message), None) => bail!("{message}"),
+        (None, _) => Ok(()),
+    }
+}
+
+/// When a partial recording retains an earlier case file, keep the comparison rules that
+/// belong to that file. Re-recorded cases take their rules only from this run.
+fn update_recorded_cases(
+    config: &mut Config,
+    previous: Option<&Config>,
+    outcome: &mut RecordOutcome,
+) -> Result<Option<String>> {
+    let previous = previous.filter(|old| old.http.is_some() == config.http.is_some());
+    let dropped = recording_dropped(outcome);
+    let stale_from = previous.filter(|_| dropped.is_none());
+    drop_stale(
+        outcome,
+        stale_from.map_or(&[], |old| old.recorded.as_slice()),
+    )?;
+    config.recorded.clone_from(&outcome.recorded);
+    config.unordered = unordered_of(&outcome.noise);
+    if dropped.is_some()
+        && let Some(old) = previous
+    {
+        let mut kept: BTreeSet<_> = outcome.kept.iter().collect();
+        for name in &old.recorded {
+            if kept.remove(name) && outcome.dir.join(format!("{name}.toml")).is_file() {
+                config.recorded.push(name.clone());
+                if let Some(fields) = old.unordered.get(name) {
+                    config.unordered.insert(name.clone(), fields.clone());
+                }
+            }
+        }
+    }
+    Ok(dropped)
+}
+
 fn unordered_of(noise: &[Noise]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for n in noise.iter().filter(|n| n.kind == NoiseKind::Order) {
@@ -2959,6 +3248,56 @@ pub(crate) fn cases_with_normalized_file_names(
     }
     cases.sort();
     Ok(cases)
+}
+
+/// Whether a normalizer pattern can match a line break. Its `[..]` then stands for several
+/// lines, which trycmd (a wildcard inside one line) cannot match again.
+pub(crate) fn spans_lines(pattern: &str) -> bool {
+    use regex_syntax::hir::{Class, Hir, HirKind};
+    fn walk(hir: &Hir) -> bool {
+        match hir.kind() {
+            HirKind::Literal(lit) => lit.0.contains(&b'\n'),
+            HirKind::Class(Class::Unicode(class)) => class
+                .ranges()
+                .iter()
+                .any(|r| r.start() <= '\n' && '\n' <= r.end()),
+            HirKind::Class(Class::Bytes(class)) => class
+                .ranges()
+                .iter()
+                .any(|r| r.start() <= b'\n' && b'\n' <= r.end()),
+            HirKind::Repetition(rep) => walk(&rep.sub),
+            HirKind::Capture(cap) => walk(&cap.sub),
+            HirKind::Concat(all) | HirKind::Alternation(all) => all.iter().any(walk),
+            HirKind::Empty | HirKind::Look(_) => false,
+        }
+    }
+    regex_syntax::parse(pattern).is_ok_and(|hir| walk(&hir))
+}
+
+/// The cases trycmd cannot check because a saved normalizer that spans lines may have rewritten
+/// what they print or write: with such a normalizer, every case whose standard output or error
+/// (in its `.stdout`/`.stderr` file or inline in its `.toml`) or a file it wrote holds a `[..]`.
+pub(crate) fn cases_normalized_across_lines(repo: &Path, config: &Config) -> Vec<String> {
+    if !config.normalizers.values().any(|p| spans_lines(p)) {
+        return Vec::new();
+    }
+    let wild = |bytes: Option<&Vec<u8>>| {
+        bytes.is_some_and(|b| String::from_utf8_lossy(b).contains("[..]"))
+    };
+    load_specs(&cases_dir(repo))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|spec| {
+            wild(spec.texts.get("stdout"))
+                || wild(spec.texts.get("stderr"))
+                || spec.out_dir.as_deref().is_some_and(|dir| {
+                    read_files(dir)
+                        .values()
+                        .any(|bytes| String::from_utf8_lossy(bytes).contains("[..]"))
+                })
+        })
+        .map(|spec| spec.name)
+        .collect()
 }
 
 /// What the top of a case's `.toml` says: the arguments, the environment and the expected exit.
@@ -4186,7 +4525,72 @@ fn replay_cases(opts: &ReplayOptions) -> Result<ReplayOutcome> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    struct KillOnDrop(u32);
+
+    #[cfg(unix)]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &self.0.to_string()])
+                .status();
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_until_gone(pid: u32) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false);
+            if !alive {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
     use super::*;
+
+    #[test]
+    fn recording_lock_repairs_missing_ignore_rules_on_retry() {
+        let repo = temp_dir("record-lock-ignore").unwrap();
+        let ignore = repo.join("rust/.app-record/.gitignore");
+        let rules = b"/.gitignore\n/app-record.lock\n/.gitignore.rust-anything.[0-9]*.[0-9]*.tmp\n";
+        drop(AppRecordLock::take(&repo).unwrap());
+        assert_eq!(std::fs::read(&ignore).unwrap(), rules);
+        for (before, after) in [
+            (&b""[..], &rules[..]),
+            (b"/app-record.lock", b"/app-record.lock\n/.gitignore\n/.gitignore.rust-anything.[0-9]*.[0-9]*.tmp\n"),
+            (
+                b"# mine\r\n/.gitignore.rust-anything.[0-9]*.[0-9]*.tmp\r\n/app-record.lock\r\n/.gitignore",
+                b"# mine\r\n/.gitignore.rust-anything.[0-9]*.[0-9]*.tmp\r\n/app-record.lock\r\n/.gitignore",
+            ),
+        ] {
+            std::fs::write(&ignore, before).unwrap();
+            drop(AppRecordLock::take(&repo).unwrap());
+            assert_eq!(std::fs::read(&ignore).unwrap(), after);
+        }
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recording_lock_leaves_a_symlinked_ignore_file_alone() {
+        let repo = temp_dir("record-lock-symlink").unwrap();
+        let dir = repo.join("rust/.app-record");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = repo.join("custom");
+        std::fs::write(&target, "custom\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(".gitignore")).unwrap();
+        assert!(AppRecordLock::take(&repo).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"custom\n");
+        std::fs::remove_dir_all(repo).unwrap();
+    }
 
     #[test]
     fn a_snapshot_that_cannot_be_put_in_place_keeps_the_last_one() {
@@ -4244,6 +4648,54 @@ mod tests {
         assert_eq!(shell_quote("$HOME"), "'$HOME'");
         assert_eq!(shell_quote("*.rs"), "'*.rs'");
         assert_eq!(shell_quote("a;b"), "'a;b'");
+        assert_eq!(
+            shell_quote("--node-arg=--import=tsx"),
+            "--node-arg=--import=tsx"
+        );
+        assert_eq!(shell_quote("$(x)"), "'$(x)'");
+    }
+
+    #[test]
+    fn the_case_folder_is_redacted_where_a_program_escapes_its_backslashes() {
+        let work = r"C:\Users\me\AppData\Local\Temp\rust-anything-app-run-4242-7\cwd";
+        let forms = with_escaped_backslashes(vec![work.to_string()]);
+        // Node's ENOENT error: the message has the plain path, the `path` field the escaped one.
+        let stderr = format!(
+            "Error: ENOENT: no such file or directory, open '{work}\\notes.txt'\n  path: '{}\\\\notes.txt'\n",
+            work.replace('\\', r"\\")
+        );
+        assert_eq!(
+            redact_cwd(stderr, &forms),
+            "Error: ENOENT: no such file or directory, open '[CWD]\\notes.txt'\n  path: '[CWD]\\\\notes.txt'\n"
+        );
+        let json = format!("{{\"cwd\":\"{}\"}}", work.replace('\\', r"\\"));
+        assert_eq!(redact_cwd(json, &forms), r#"{"cwd":"[CWD]"}"#);
+        // Another folder that only shares a prefix with the case folder stays.
+        let other = r"C:\Users\me\AppData\Local\Temp\other".to_string();
+        assert_eq!(redact_cwd(other.clone(), &forms), other);
+
+        let posix = "/tmp/rust-anything-app-run-4242-7/cwd";
+        let forms = with_escaped_backslashes(vec![posix.to_string()]);
+        assert_eq!(forms, [posix]);
+        assert_eq!(
+            redact_cwd(format!("open '{posix}/notes.txt'"), &forms),
+            "open '[CWD]/notes.txt'"
+        );
+    }
+
+    #[test]
+    fn a_case_folder_with_a_backslash_is_redacted_plain_and_doubled() {
+        let root = temp_dir("cwd-forms").unwrap();
+        // Nested folders on Windows, one folder whose name holds a backslash elsewhere: either
+        // way the path has a `\` to double.
+        let work = root.join(r"case\cwd");
+        std::fs::create_dir_all(&work).unwrap();
+        let forms = cwd_forms(&work);
+        let shown = work.canonical().unwrap().to_string_lossy().into_owned();
+        let doubled = shown.replace('\\', r"\\");
+        let redacted = redact_cwd(format!("{shown}\n{{\"cwd\":\"{doubled}\"}}\n"), &forms);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(redacted, "[CWD]\n{\"cwd\":\"[CWD]\"}\n");
     }
 
     #[test]
@@ -4256,6 +4708,71 @@ mod tests {
             "tests-format-typescript-conformance-types-never-never-ts"
         );
         assert_eq!(slug(&a).len(), 23);
+    }
+
+    #[test]
+    fn a_path_in_a_hint_survives_being_pasted() {
+        let cli_word = |word, windows| super::cli_word(word, windows, HintWord::BarePath);
+        // Linux and macOS: `shell_quote`.
+        assert_eq!(cli_word("rust/slug-rs", false), "rust/slug-rs");
+        assert_eq!(
+            cli_word("/home/me/my project/rust/slug-rs", false),
+            "'/home/me/my project/rust/slug-rs'"
+        );
+        // Native Windows: ordinary drive paths use double quotes. A PowerShell interpolation
+        // or a trailing backslash in a quoted path needs a literal string.
+        assert_eq!(
+            cli_word(r"C:\Users\me\AppData\Local\Temp\x-rs", true),
+            r#""C:\Users\me\AppData\Local\Temp\x-rs""#
+        );
+        assert_eq!(cli_word("rust/slug-rs", true), "rust/slug-rs");
+        assert_eq!(
+            cli_word(r"C:\Users\First Last\My Projects\rust\slug-rs", true),
+            r#""C:\Users\First Last\My Projects\rust\slug-rs""#
+        );
+        assert_eq!(cli_word(r"C:\pay$\x", true), r#"C:\pay$"\x""#);
+        assert_eq!(cli_word(r"C:\100%\x", true), r#""C:\100%\x""#);
+        assert_eq!(cli_word(r"C:\it's $tax\x", true), r#"C:\it"'s "$"tax\x""#);
+        assert_eq!(cli_word(r"C:\ notes$team", true), r#"C:"\ notes"$"team""#);
+        assert_eq!(cli_word(r"\ notes$team", true), r#"\."\ notes"$"team""#);
+        assert_eq!(
+            super::cli_word("$math.ts", true, HintWord::Argument),
+            r#"$"math.ts""#
+        );
+        assert_eq!(
+            super::cli_word(" math$team.ts", true, HintWord::Argument),
+            "' math$team.ts'"
+        );
+        assert_eq!(cli_word(r"C:\Projects\demo", false), r"'C:\Projects\demo'");
+        assert_eq!(cli_word(r"\\server\share", false), r"'\\server\share'");
+        assert_eq!(cli_word(r"C:\my dir\", true), r#""C:\my dir\.""#);
+        assert_eq!(cli_word(r"C:\it's here\x", true), r#""C:\it's here\x""#);
+        for plain in [r"C:\repo\version`2", r"C:\repo\“Beta”"] {
+            assert_eq!(cli_word(plain, true), plain);
+            assert_eq!(
+                super::cli_word(plain, true, HintWord::QuotedPath),
+                format!("'{plain}'")
+            );
+        }
+        for quoted in [
+            r"C:\my docs\version`2",
+            r"C:\docs&notes\“Beta”",
+            r"C:\$repo\“Beta”",
+        ] {
+            assert_eq!(cli_word(quoted, true), format!("'{quoted}'"));
+        }
+        // A pasted hint is split the way `app record` splits a command line.
+        for windows in [false, true] {
+            let hint = format!(
+                "rust-anything record {}",
+                cli_word("/home/me/my project/rust/x", windows)
+            );
+            assert_eq!(
+                shell_split(&hint).unwrap(),
+                ["rust-anything", "record", "/home/me/my project/rust/x"],
+                "{hint}"
+            );
+        }
     }
 
     #[test]
@@ -4365,6 +4882,7 @@ mod tests {
     fn a_cancelled_call_stops_its_cases_on_every_worker() {
         let dir = temp_dir("app-cancel").unwrap();
         let started = dir.join("started");
+        let pidfile = dir.join("pids");
         let call = crate::mcp::as_call();
         let cancel = call.canceller();
         let watched = started.clone();
@@ -4377,7 +4895,11 @@ mod tests {
         let command = [
             "/bin/sh".into(),
             "-c".into(),
-            format!("touch '{}'; sleep 30", started.display()),
+            format!(
+                "sleep 30 & echo $! >> '{}'; touch '{}'; wait",
+                pidfile.display(),
+                started.display()
+            ),
         ];
         let start = Instant::now();
         let runs = par_map(&[0, 1], |_| {
@@ -4393,6 +4915,12 @@ mod tests {
         });
         canceller.join().unwrap();
         drop(call);
+        let pids: Vec<u32> = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .lines()
+            .map(|line| line.trim().parse().unwrap())
+            .collect();
+        let _reap: Vec<KillOnDrop> = pids.iter().copied().map(KillOnDrop).collect();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             start.elapsed() < Duration::from_secs(10),
@@ -4400,6 +4928,9 @@ mod tests {
             start.elapsed()
         );
         assert!(runs.iter().all(Result::is_err));
+        for pid in pids {
+            assert!(wait_until_gone(pid), "descendant {pid} is still running");
+        }
     }
 
     #[cfg(unix)]
@@ -4407,6 +4938,7 @@ mod tests {
     fn a_cancelled_call_does_not_wait_for_a_detached_child_holding_stdout() {
         let dir = temp_dir("app-cancel-detached").unwrap();
         let started = dir.join("started");
+        let pidfile = dir.join("pid");
         let call = crate::mcp::as_call();
         let cancel = call.canceller();
         let watched = started.clone();
@@ -4421,7 +4953,8 @@ mod tests {
             "/bin/sh".into(),
             "-c".into(),
             format!(
-                "perl -e 'setpgrp(0,0); sleep 15' & touch '{}'; exit 0",
+                "perl -e 'setpgrp(0,0); sleep 15' & echo $! > '{}'; touch '{}'; exit 0",
+                pidfile.display(),
                 started.display()
             ),
         ];
@@ -4437,6 +4970,12 @@ mod tests {
         );
         canceller.join().unwrap();
         drop(call);
+        let pid = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        let _reap = KillOnDrop(pid);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             start.elapsed() < Duration::from_secs(10),
@@ -4833,6 +5372,65 @@ mod tests {
         assert_eq!(found, ["named", "plain"]);
         config.normalize.push("nope".into());
         assert!(Normalizers::new(&config).is_err());
+    }
+
+    #[test]
+    fn a_normalizer_across_lines_leaves_its_cases_to_replay() {
+        assert!(spans_lines(
+            r"Traceback \(most recent call last\):\n(?:  [^\n]*\n)*"
+        ));
+        assert!(spans_lines(r"[^x]+"));
+        assert!(spans_lines(r"\s+"));
+        assert!(!spans_lines(TIMESTAMP));
+        assert!(!spans_lines(r"id-[0-9]+"));
+        assert!(!spans_lines(r".*"));
+        let repo = temp_dir("across-lines").unwrap();
+        let dir = cases_dir(&repo);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [
+            ("crash.toml", "bin.name = \"tool\"\n"),
+            ("crash.stderr", "[..]ValueError: bad\n"),
+            ("noise.toml", "bin.name = \"tool\"\n"),
+            ("noise.stdout", "took [..] ms\n"),
+            ("plain.toml", "bin.name = \"tool\"\n"),
+            ("plain.stdout", "42\n"),
+            ("plain.stderr", ""),
+            // Expected output inline in the case file, as a hand-written case may have it.
+            (
+                "inline.toml",
+                "bin.name = \"tool\"\nstdout = \"[..]ValueError: bad\\n\"\n",
+            ),
+            // A written file the normalizer folded is compared by trycmd as well.
+            ("report.toml", "bin.name = \"tool\"\n"),
+            ("report.out/log.txt", "[..]done\n"),
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut config = Config {
+            schema: SCHEMA.to_string(),
+            name: "app".to_string(),
+            run: Vec::new(),
+            normalize: vec!["timestamps".into()],
+            normalizers: BTreeMap::from([("id".to_string(), r"id-[0-9]+".to_string())]),
+            timeout_secs: 30,
+            http: None,
+            float_tolerance: None,
+            float_files: BTreeMap::new(),
+            unordered: BTreeMap::new(),
+            effects: None,
+            fresh: Vec::new(),
+            recorded: Vec::new(),
+        };
+        assert!(cases_normalized_across_lines(&repo, &config).is_empty());
+        config.normalizers.insert(
+            "traceback".into(),
+            r"Traceback \(most recent call last\):\n(?:  [^\n]*\n)*".into(),
+        );
+        let found = cases_normalized_across_lines(&repo, &config);
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert_eq!(found, ["crash", "inline", "noise", "report"]);
     }
 
     #[test]
