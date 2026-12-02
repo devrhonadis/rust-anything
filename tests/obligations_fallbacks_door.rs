@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use rust_anything::app::{self, RecordOptions};
 use rust_anything::front_door::{self, FrontDoorOptions, WireOptions};
+use rust_anything::walk::Canonical;
 use serde_json::Value;
 
 const CLI: &str = env!("CARGO_BIN_EXE_rust-anything");
@@ -87,7 +88,7 @@ fn build_door(root: &Path) -> PathBuf {
     let exe = door.dir.join("target/debug").join(&door.binary);
     assert!(exe.is_file(), "{}", exe.display());
     assert!(
-        exe.starts_with(root),
+        exe.starts_with(root.canonical().unwrap()),
         "the binary is built under its own repository: {}",
         exe.display()
     );

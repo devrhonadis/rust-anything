@@ -896,7 +896,7 @@ fn a_function_case_without_a_result_is_not_a_call() {
 
 #[test]
 fn a_class_case_without_results_does_not_construct_the_class() {
-    let root = repo("classes", "unit-class-no-results");
+    let root = repo("classes", "unit-class-no-results-ctor");
     let file = "src/stats.ts";
     unit_crate(
         &root,
