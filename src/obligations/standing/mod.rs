@@ -447,12 +447,24 @@ pub(super) struct Snapshot {
 /// The 64-bit FNV-1a hash of `bytes`, in 16 hexadecimal digits: the same on every platform and
 /// Rust version, unlike `DefaultHasher`.
 pub(super) fn fnv16(bytes: &[u8]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}")
+    fallbacks::entry::writer::fnv(bytes)
+}
+
+pub(crate) fn standing_and_bound(repo: &Path) -> Result<(Standing, Vec<String>)> {
+    let world = World::load(repo)?;
+    let bound = world
+        .evidence
+        .entries
+        .iter()
+        .filter(|e| e.state == crate::obligations::evidence::Link::Declared)
+        .map(|e| e.id.clone())
+        .collect();
+    Ok((world.standing(), bound))
+}
+
+pub(crate) fn write_in_repo(root: &Path, rel: &str, text: &str) -> Result<()> {
+    act::check_target(root, rel)?;
+    act::write(root, rel, text, act::default_names)
 }
 
 /// What stops `app lift` in the repository `repo`. A bad decisions or bindings file is an error:
@@ -492,7 +504,7 @@ pub fn lift_blockers(standing: &Standing, repo: &str) -> Vec<String> {
             .map(|u| u.id.as_str())
             .collect();
         out.push(format!(
-            "{} no recorded case exercises: {} ({}{}): record a case for each, or `rust-anything obligations waive <id> --reason \"<why>\" --repo {repo}`; {look}",
+            "{} no recorded case exercises: {} ({}{}): record a case for each, name the case that does in rust/obligations-bindings.toml, or `rust-anything obligations waive <id>... --reason \"<why>\" --repo {repo}` (an id or a pattern such as 'flag:*'); {look}",
             plural(b.uncovered.len(), "obligation"),
             by_family(b.uncovered.iter().map(|u| u.family)),
             cited.join(", "),
@@ -626,7 +638,7 @@ fn render(out: &mut String, s: &Standing) -> std::fmt::Result {
         more_line(out, b.uncovered.len())?;
         writeln!(
             out,
-            "  Record a case for each, or decide it is not worth one:\n    rust-anything obligations waive <id>... --reason \"<why>\"\n"
+            "  Record a case for each, name the case that exercises it in rust/obligations-bindings.toml\n  (`[[bind]]` with `obligation`, `cases` and `reason`), or decide it is not worth one\n  (an id or a pattern such as 'flag:*'):\n    rust-anything obligations waive <id>... --reason \"<why>\"\n"
         )?;
     }
     if !b.families.is_empty() {
@@ -847,8 +859,10 @@ mod tests {
         assert_eq!(lines.len(), 4, "{lines:?}");
         assert!(lines[0].starts_with("2 obligations no recorded case exercises: export 1, flag 1 (export:a.ts#f, flag:a.ts#run/--x)"), "{}", lines[0]);
         assert!(
-            lines[0].contains("rust-anything obligations waive <id> --reason \"<why>\" --repo app")
+            lines[0]
+                .contains("rust-anything obligations waive <id>... --reason \"<why>\" --repo app")
         );
+        assert!(lines[0].contains("rust/obligations-bindings.toml"));
         assert!(
             lines[1]
                 .contains("rust-anything obligations attest command --reason \"<why>\" --repo app")

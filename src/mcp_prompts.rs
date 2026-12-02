@@ -62,12 +62,13 @@ pub fn get(name: &str, arguments: &Value) -> Result<Value, String> {
             format!(
                 "Rewrite the app at {path} as a pure Rust app with rust-anything, keeping the \
                  original only as reference. The port is done only when \
-                 `rust-anything obligations {path} --check` lists nothing (the obligations_check \
+                 `rust-anything obligations {} --check` lists nothing (the obligations_check \
                  tool says the same) and `app lift` has passed: passing every recorded case is \
                  not enough while an obligation has no case. Waiving an obligation, attesting \
                  a family or binding cases to an obligation by hand is the user's decision, \
                  never yours.\n\nFollow this guide:\n\n{}\n\n\
                  Each unit goes through the per-unit loop:\n\n{}",
+                crate::app::cli_path(path),
                 body(WHOLE_APP),
                 body(SKILL)
             ),

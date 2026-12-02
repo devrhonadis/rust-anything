@@ -465,12 +465,17 @@ fn build(root: &Path, lang: Option<Lang>, injected: Option<Detector>) -> Result<
         };
         let unit = units.get(path.as_str()).copied();
         let imports = reader.read(&mut inventory, &path, unit, depth);
+        let mut by_package: HashMap<&str, Vec<&str>> = HashMap::new();
+        for spec in imports.iter().map(|i| i.specifier.as_str()) {
+            if let Some(package) = package_of(lang, spec) {
+                by_package.entry(package).or_default().push(spec);
+            }
+        }
         for (package, line) in std::mem::take(&mut inventory.pending_packages) {
-            let specs: Vec<&str> = imports
-                .iter()
-                .map(|i| i.specifier.as_str())
-                .filter(|s| package_of(lang, s) == Some(package.as_str()))
-                .collect();
+            let specs = by_package
+                .get(package.as_str())
+                .cloned()
+                .unwrap_or_default();
             // A package that the closure already makes a site stays here: `unknown_packages`
             // drops it once all the "is not followed" sites are known.
             if !resolver.owns(&path, &package, &specs) {
@@ -653,11 +658,18 @@ impl Reader<'_> {
             // leaves out.
             _ => return Vec::new(),
         };
+        let needles: Vec<&str> = scanned
+            .imports
+            .iter()
+            .map(|i| i.specifier.as_str())
+            .collect();
+        let lines = first_lines_with(text, &needles);
         scanned
             .imports
             .into_iter()
-            .map(|i| Import {
-                line: first_line_with(text, &i.specifier),
+            .zip(lines)
+            .map(|(i, line)| Import {
+                line,
                 specifier: i.specifier,
                 type_only: i.type_only,
             })
@@ -729,10 +741,30 @@ struct Import {
     line: u32,
 }
 
-fn first_line_with(text: &str, needle: &str) -> u32 {
-    text.lines()
-        .position(|l| l.contains(needle))
-        .map_or(1, |i| u32::try_from(i + 1).unwrap_or(1))
+fn first_lines_with(text: &str, needles: &[&str]) -> Vec<u32> {
+    let mut lines = vec![1; needles.len()];
+    let Ok(automaton) = aho_corasick::AhoCorasick::new(needles) else {
+        return needles
+            .iter()
+            .map(|needle| {
+                text.lines()
+                    .position(|l| l.contains(needle))
+                    .map_or(1, |i| u32::try_from(i + 1).unwrap_or(1))
+            })
+            .collect();
+    };
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut seen = vec![false; needles.len()];
+    for found in automaton.find_overlapping_iter(text) {
+        let p = found.pattern().as_usize();
+        if !seen[p] {
+            seen[p] = true;
+            lines[p] = u32::try_from(starts.partition_point(|&s| s <= found.start())).unwrap_or(1);
+        }
+    }
+    lines
 }
 
 /// What reading a file of a language without tree reading gives the registry: its exported
@@ -1348,14 +1380,9 @@ pub fn write(root: &Path, ledger: &Ledger) -> Result<std::path::PathBuf> {
     let root = root
         .canonical()
         .with_context(|| format!("finding {}", root.display()))?;
-    let path = root.join(LEDGER_FILE);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
     let json = serde_json::to_string_pretty(ledger)?;
-    std::fs::write(&path, format!("{json}\n"))
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(path)
+    standing::write_in_repo(&root, LEDGER_FILE, &format!("{json}\n"))?;
+    Ok(root.join(LEDGER_FILE))
 }
 
 /// The report for a human: one line per family, the unenumerated sites, a summary.

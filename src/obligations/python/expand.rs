@@ -545,6 +545,10 @@ pub(super) fn expandvars_names(text: &str, windows: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
+        if chars[i] != '$' && !(windows && chars[i] == '%') {
+            i += 1;
+            continue;
+        }
         let rest: String = chars[i + 1..].iter().collect();
         let name = match chars[i] {
             '$' if rest.starts_with('{') => {

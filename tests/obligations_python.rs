@@ -290,3 +290,67 @@ fn the_hand_written_python_server_reports_its_raw_handler_and_reads_port() {
     );
     assert_eq!(completeness(&ledger, Family::Env), Completeness::Enumerated);
 }
+
+fn written(tag: &str, files: &[(&str, &str)]) -> Ledger {
+    let root = std::env::temp_dir().join(format!(
+        "rust-anything-obligations-py-{}-{tag}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let ledger = obligations::ledger(&root, None).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    ledger
+}
+
+#[test]
+fn chained_assignments_match_blocks_and_type_aliases_are_exports() {
+    let ledger = written(
+        "forms",
+        &[
+            ("pyproject.toml", "[project]\nname = \"pkg\"\n"),
+            ("pkg/__init__.py", ""),
+            (
+                "pkg/mod.py",
+                "import sys\napplication = app = object()\nclass C:\n    X = Y = 1\nif sys.version_info > (3,):\n    P = Q = 1\nmatch sys.platform:\n    case \"linux\":\n        def md(): pass\ntype J = int\ntype K[T] = list[T]\ni: int\n",
+            ),
+        ],
+    );
+    let exports = ids(&ledger, Family::Export);
+    for name in ["application", "app", "C.X", "C.Y", "P", "Q", "md", "J", "K"] {
+        let id = format!("export:pkg/mod.py#{name}");
+        assert!(exports.contains(&id.as_str()), "{id}: {exports:?}");
+    }
+    assert!(!exports.contains(&"export:pkg/mod.py#i"), "{exports:?}");
+    assert_eq!(
+        completeness(&ledger, Family::Export),
+        Completeness::Complete
+    );
+}
+
+#[test]
+fn exec_at_the_module_level_leaves_the_exports_incomplete() {
+    let ledger = written(
+        "exec",
+        &[
+            ("pyproject.toml", "[project]\nname = \"pkg\"\n"),
+            ("pkg/__init__.py", ""),
+            ("pkg/mod.py", "exec(\"dyn = 1\")\n"),
+        ],
+    );
+    assert_ne!(
+        completeness(&ledger, Family::Export),
+        Completeness::Complete
+    );
+    assert!(
+        unresolved(&ledger, Family::Export)
+            .iter()
+            .any(|(_, reason)| reason.contains("`exec`")),
+        "{:?}",
+        ledger.unresolved
+    );
+}

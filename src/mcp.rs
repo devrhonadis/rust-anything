@@ -1006,7 +1006,7 @@ fn tool_schemas() -> Value {
             "description": "List what the original offers, read from its source: exports, commands, flags, routes, environment variables and the places where it fails on purpose (schema rust-anything/obligations@1); with `evidence`, the recorded cases linked to each obligation and the ones no case exercises, each with a candidate input (rust-anything/evidence@1). Read-only: nothing is written and nothing runs. Do not conclude that the original is listed in full: only exports can be `complete`; commands, flags, routes and environment variables are what the detectors recognised, and only a person can attest them. Do not conclude that a listed obligation is ported, or that one with a case is right: the list says what to exercise, not that it was. Waiving, attesting and binding cases to an obligation by hand (rust/obligations-bindings.toml) are decisions for the user, never yours.",
             "inputSchema": { "type": "object", "properties": {
                 "repo": { "type": "string", "description": "Repository root." },
-                "lang": { "type": "string", "enum": ["ts", "python", "c", "go", "ruby", "java", "kotlin", "php", "csharp", "powershell"], "description": "Source language; detected from the repository when omitted." },
+                "lang": { "type": "string", "enum": ["ts", "python", "c", "go", "ruby", "java", "kotlin", "php", "csharp", "powershell", "swift"], "description": "Source language; detected from the repository when omitted." },
                 "evidence": { "type": "boolean", "description": "Return the evidence (rust-anything/evidence@1) instead of the ledger." },
             }, "required": ["repo"] },
         },
@@ -1024,7 +1024,7 @@ fn tool_schemas() -> Value {
                 "repo": { "type": "string", "description": "Repository root." },
                 "journals": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Journal files (JSON lines), as the CLI takes them: absolute, or relative to the server's working directory." },
                 "write": { "type": "boolean", "description": "Store the entries outside the registry in rust/obligations-fallbacks.jsonl." },
-                "inputs": { "type": "string", "description": "File to create with the `app_record` inputs lines for the entries outside the registry and the ones a case would cover; the folder must exist and the file must not." },
+                "inputs": { "type": "string", "description": "File to create with the `app_record` inputs lines for the entries outside the registry and the ones a case would cover: absolute, or relative to the server's working directory; the folder must exist and the file must not." },
             }, "required": ["repo", "journals"] },
         },
         {
@@ -1252,18 +1252,9 @@ fn is_clear(standing: &obligations::standing::Standing, lines: &[String]) -> boo
 /// `lift_blockers`. A standing that cannot be computed is an error, never a `clear`; an open
 /// registry is not an error.
 fn check_standing(repo: &Path, shown: &str) -> Result<Value> {
-    let standing = obligations::standing::standing(repo)?;
+    let (standing, closed_by_binding) = obligations::standing::standing_and_bound(repo)?;
     let lines = obligations::standing::lift_blockers(&standing, shown);
     let clear = is_clear(&standing, &lines);
-    // What a person closed by hand in `obligations-bindings.toml`: neither an ADR nor a decision
-    // entry, so absent from `waived` and `attested`. The evidence already knows it (`declared`).
-    let ledger = obligations::ledger(repo, None)?;
-    let closed_by_binding: Vec<String> = obligations::evidence::evidence(repo, &ledger)?
-        .entries
-        .into_iter()
-        .filter(|e| e.state == obligations::evidence::Link::Declared)
-        .map(|e| e.id)
-        .collect();
     let mut out = serde_json::to_value(&standing)?;
     let object = out
         .as_object_mut()
@@ -1846,7 +1837,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
         }
         "obligations_check" => {
             let repo = path("repo")?;
-            check_standing(&repo, &repo.display().to_string())?
+            check_standing(&repo, &crate::app::cli_path(&repo))?
         }
         "obligations_fallbacks" => {
             let repo = path("repo")?;
@@ -2658,7 +2649,7 @@ mod tests {
             s["lift_blockers"],
             json!(crate::obligations::standing::lift_blockers(
                 &direct,
-                &repo.display().to_string()
+                &crate::app::cli_path(&repo)
             ))
         );
     }

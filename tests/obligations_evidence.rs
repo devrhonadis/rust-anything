@@ -1600,6 +1600,27 @@ fn without_a_declared_command_an_empty_case_still_links_its_variable() {
 }
 
 #[test]
+fn a_python_global_flag_is_not_linked_by_the_same_option_of_its_command() {
+    let root = repo("py-click", "cli-click-shadow");
+    let path = root.join("shop/cli.py");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "@click.option(\"--port\", \"-p\", default=8000, envvar=\"SHOP_PORT\")",
+        "@click.option(\"--port\", \"-p\", default=8000, envvar=\"SHOP_PORT\")\n@click.option(\"--debug\", is_flag=True)",
+    );
+    assert!(text.contains("is_flag=True)\ndef serve_now"));
+    std::fs::write(&path, text).unwrap();
+    cli_case(&root, "debug", &["serve-now", "--debug"], &[], None);
+    let (_, ev) = read(&root);
+    assert_matched(
+        &ev,
+        "flag:shop/cli.py#serve-now/--debug",
+        "cli-flag",
+        &["cli:debug"],
+    );
+    assert_uncovered(&ev, "flag:shop/cli.py#--debug");
+}
+
+#[test]
 fn a_case_whose_tokens_are_all_declared_is_still_linked() {
     let root = repo("py-cli", "cli-read-py");
     cli_case(

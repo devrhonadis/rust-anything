@@ -1782,7 +1782,7 @@ fn lift_app_dir(opts: &LiftOptions) -> Result<LiftOutcome> {
     }
     // What the original offers that no case exercises, and nobody waived or attested, blocks too.
     // A read error of the decisions or the bindings is a blocker, not a failure.
-    blockers.extend(obligation_blockers(&repo, &opts.repo.display().to_string()));
+    blockers.extend(obligation_blockers(&repo, &crate::app::cli_path(opts.repo)));
     if !blockers.is_empty() {
         return Ok(LiftOutcome::refused(blockers, Vec::new(), None));
     }

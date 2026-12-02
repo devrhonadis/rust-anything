@@ -258,3 +258,73 @@ fn routes_mounted_under_a_constant_or_an_array_prefix_leave_sites() {
     );
     assert!(unresolved(&ledger, Family::Env).is_empty());
 }
+
+fn written(tag: &str, files: &[(&str, &str)]) -> Ledger {
+    let root = std::env::temp_dir().join(format!(
+        "rust-anything-obligations-ts-{}-{tag}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let ledger = obligations::ledger(&root, None).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    ledger
+}
+
+#[test]
+fn a_local_class_exported_as_default_lists_its_methods() {
+    let ledger = written(
+        "default-class",
+        &[
+            ("package.json", "{\"name\":\"d\",\"main\":\"src/index.js\"}"),
+            (
+                "src/index.js",
+                "class Client { get() {} put() {} }\nexport default Client;\n",
+            ),
+        ],
+    );
+    let exports = ids(&ledger, Family::Export);
+    for id in [
+        "export:src/index.js#default",
+        "export:src/index.js#default.get",
+        "export:src/index.js#default.put",
+    ] {
+        assert!(exports.contains(&id), "{id}: {exports:?}");
+    }
+    assert_eq!(
+        completeness(&ledger, Family::Export),
+        Completeness::Complete
+    );
+}
+
+#[test]
+fn a_class_assigned_to_module_exports_and_eval_leave_the_exports_partial() {
+    let ledger = written(
+        "cjs-class",
+        &[
+            ("package.json", "{\"name\":\"c\",\"main\":\"src/cjs.js\"}"),
+            (
+                "src/cjs.js",
+                "class Svc { run() {} }\nmodule.exports = Svc;\neval(\"exports.ev = 1\");\n",
+            ),
+        ],
+    );
+    assert_eq!(completeness(&ledger, Family::Export), Completeness::Partial);
+    let reasons = unresolved(&ledger, Family::Export);
+    assert!(
+        reasons
+            .iter()
+            .any(|(_, r)| r.contains("`Svc` is exported by assignment")),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|(_, r)| r.contains("evaluated from a string")),
+        "{reasons:?}"
+    );
+}

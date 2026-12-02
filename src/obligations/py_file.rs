@@ -22,7 +22,7 @@ enum Bound {
 }
 
 /// The nodes that contain file-level statements without opening a scope.
-const BLOCKS: [&str; 12] = [
+const BLOCKS: [&str; 13] = [
     "if_statement",
     "elif_clause",
     "else_clause",
@@ -34,6 +34,7 @@ const BLOCKS: [&str; 12] = [
     "for_statement",
     "while_statement",
     "match_statement",
+    "case_clause",
     "block",
 ];
 
@@ -250,6 +251,18 @@ impl Module<'_> {
                     .is_some_and(|f| matches!(text(f, source), "globals" | "vars" | "locals"))
         };
         for node in named_children(statement) {
+            if node.kind() == "call"
+                && node
+                    .child_by_field_name("function")
+                    .is_some_and(|f| text(f, source) == "exec")
+            {
+                self.unresolved.push((
+                    line(node),
+                    "`exec` runs code from a string at the module's level: the names it binds are not listed"
+                        .to_string(),
+                ));
+                continue;
+            }
             let hit = match node.kind() {
                 "assignment" => node
                     .child_by_field_name("left")
@@ -287,11 +300,18 @@ impl Module<'_> {
             if node.kind() != "assignment" {
                 continue;
             }
+            if node.child_by_field_name("right").is_none() {
+                continue;
+            }
             let mut names = Vec::new();
-            if let Some(left) = node.child_by_field_name("left")
-                && !targets(left, self.source, &mut names, 0)
-            {
-                self.unresolved.push((line(node), DEEP_TARGET.to_string()));
+            let mut link = Some(node);
+            while let Some(assignment) = link.filter(|n| n.kind() == "assignment") {
+                if let Some(left) = assignment.child_by_field_name("left")
+                    && !targets(left, self.source, &mut names, 0)
+                {
+                    self.unresolved.push((line(node), DEEP_TARGET.to_string()));
+                }
+                link = assignment.child_by_field_name("right");
             }
             for name in names {
                 if top {
@@ -402,6 +422,7 @@ impl Module<'_> {
                 }
                 "import_from_statement" => self.record_import(definition),
                 "import_statement" => self.record_plain_import(definition),
+                "type_alias_statement" => self.type_alias(definition, false),
                 kind if BLOCKS.contains(&kind) && !is_main_guard(definition, self.source) => {
                     self.block(definition, depth + 1);
                 }
@@ -411,12 +432,35 @@ impl Module<'_> {
         }
     }
 
+    fn type_alias(&mut self, statement: Node, top: bool) {
+        let Some(name) = statement
+            .child_by_field_name("left")
+            .and_then(first_identifier)
+            .map(|n| text(n, self.source).to_string())
+        else {
+            return;
+        };
+        if top {
+            self.bound.insert(name, (line(statement), Bound::Value));
+        } else if self.public(&name) && !self.covered.contains(&name) {
+            self.conditional
+                .push(Named::new(name, line(statement), Some("conditional value")));
+        }
+    }
+
     fn getattr(&mut self, definition: Node) {
         self.unresolved.push((
             line(definition),
             "a module-level `__getattr__` provides names that are not listed".to_string(),
         ));
     }
+}
+
+fn first_identifier(node: Node) -> Option<Node> {
+    if node.kind() == "identifier" {
+        return Some(node);
+    }
+    named_children(node).into_iter().find_map(first_identifier)
 }
 
 fn module_level(
@@ -476,6 +520,7 @@ fn module_level(
             }
             "import_from_statement" => m.record_import(statement),
             "import_statement" => m.record_plain_import(statement),
+            "type_alias_statement" => m.type_alias(statement, true),
             kind if BLOCKS.contains(&kind) => m.block(statement, 0),
             // The other statements (`del`, `assert`, `global`, `pass`, an expression) bind no name
             // of the module; the definitions are read by `exports` above.
@@ -598,10 +643,14 @@ fn class_attributes(root: Node, source: &str, exported: &[String], facts: &mut F
                             continue;
                         }
                         let mut names = Vec::new();
-                        if let Some(left) = node.child_by_field_name("left")
-                            && !targets(left, source, &mut names, 0)
-                        {
-                            facts.unresolved.push((line(node), DEEP_TARGET.to_string()));
+                        let mut link = Some(node);
+                        while let Some(assignment) = link.filter(|n| n.kind() == "assignment") {
+                            if let Some(left) = assignment.child_by_field_name("left")
+                                && !targets(left, source, &mut names, 0)
+                            {
+                                facts.unresolved.push((line(node), DEEP_TARGET.to_string()));
+                            }
+                            link = assignment.child_by_field_name("right");
                         }
                         for attribute in names.into_iter().filter(|n| !n.starts_with('_')) {
                             facts.named.push(Named::new(

@@ -118,6 +118,8 @@ pub(super) fn reason_fault(reason: &str) -> Option<&'static str> {
         Some("the reason is empty: say why")
     } else if reason.contains('\n') || reason.contains('\r') {
         Some("the reason must be on one line")
+    } else if reason.chars().any(|c| c.is_control() && c != '\t') {
+        Some("the reason must be printable text: it holds a control character")
     } else {
         None
     }

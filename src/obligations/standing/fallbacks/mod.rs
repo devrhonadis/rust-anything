@@ -24,7 +24,7 @@ use crate::front_door::{APP_DIR, AppKind, STATE_FILE, State};
 use crate::obligations::evidence::{Opened, open};
 
 mod classify;
-mod entry;
+pub(super) mod entry;
 
 pub(super) use classify::{Class, Judged, judge};
 pub(super) use entry::Entry;
@@ -239,6 +239,11 @@ pub fn run(opts: &Options) -> Result<Report> {
         !opts.journals.is_empty(),
         "nothing to read: name at least one journal"
     );
+    let _turn = if opts.write {
+        Some(act::lock(opts.repo)?)
+    } else {
+        None
+    };
     let world = World::load(opts.repo)?;
     let kind = app_kind(&world.root)?;
     ensure!(

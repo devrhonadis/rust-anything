@@ -147,7 +147,7 @@ fn fix_for(check: &Check, crate_dir: &Path) -> Option<String> {
             format!("export the missing functions from src/port.rs, then `rust-anything build {q}`")
         }
         "coverage" => format!(
-            "rust-anything record {c} with an input for each export listed, or, from the repository, `rust-anything obligations waive <id> --reason \"<why>\"` for one that needs no case"
+            "rust-anything record {c} with an input for each export listed, or, from the repository, `rust-anything obligations waive <id>... --reason \"<why>\"` for one that needs no case"
         ),
         "error cases" | "panics" => {
             format!("rust-anything diff {q} to see the cases where the port's errors differ")
@@ -2866,7 +2866,7 @@ fn coverage_check(crate_dir: &Path, manifest: &Manifest) -> Check {
         Some(l) => format!("{l}; {text}"),
         None => text,
     };
-    let waived = match crate::obligations::standing::waived_ids(&manifest.root) {
+    let mut waived = match crate::obligations::standing::waived_ids(&manifest.root) {
         Ok(ids) => ids,
         Err(e) => {
             return Check {
@@ -2877,6 +2877,25 @@ fn coverage_check(crate_dir: &Path, manifest: &Manifest) -> Check {
             };
         }
     };
+    if manifest
+        .root
+        .join(crate::obligations::evidence::BINDINGS_FILE)
+        .exists()
+    {
+        match crate::obligations::standing::standing_and_bound(&manifest.root) {
+            Ok((_, bound)) => waived.extend(bound),
+            Err(e) => {
+                return Check {
+                    fix: None,
+                    name: "coverage",
+                    passed: false,
+                    detail: with_line(format!(
+                        "the obligations bound by hand could not be read: {e:#}"
+                    )),
+                };
+            }
+        }
+    }
     // The cases are read under the same guard as every other file of the repository, relative to
     // the crate folder: a link that leaves it or a file that is not ordinary fails the check with
     // the reason, instead of reading as "no cases" (which would then look like missing exports).

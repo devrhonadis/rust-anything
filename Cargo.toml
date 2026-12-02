@@ -27,6 +27,7 @@ oxc_span = "0.158"
 oxc_syntax = "0.158"
 percent-encoding = "2"
 regex = "1"
+aho-corasick = "1"
 regex-syntax = "0.8"
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: recorded floats must survive parsing bit for bit.

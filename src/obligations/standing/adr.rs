@@ -164,12 +164,18 @@ pub(super) fn verify(
     id: &str,
     decided: &[&str],
 ) -> Result<()> {
-    if Journal::parse(existing.unwrap_or_default()).unclosed {
+    let before = Journal::parse(existing.unwrap_or_default());
+    if before.unclosed {
         bail!(
             "{ADR_FILE} ends inside a code block that is not closed: close the block (a line with ``` or ~~~), then run the command again; nothing was written"
         );
     }
     let journal = Journal::parse(composed);
+    if journal.unclosed || journal.sections.len() != before.sections.len() + 1 {
+        bail!(
+            "{id} would change more of {ADR_FILE} than its own section once written (a name it cites holds a line break, a title or a code fence), so it would not be read back as written: nothing was written"
+        );
+    }
     let lines = journal.lines_of(id);
     let Some(section) = journal.section(id) else {
         bail!(
@@ -240,28 +246,7 @@ pub(super) fn today() -> String {
 
 /// The UTC date `secs` seconds after the Unix epoch.
 pub(super) fn date_of(secs: u64) -> String {
-    let (year, month, day) = civil_from_days(i64::try_from(secs / 86_400).unwrap_or(0));
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-/// The Gregorian calendar date of a number of days since 1 January 1970 (Howard Hinnant's
-/// algorithm: 400-year periods that start in March).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * shifted_month + 2) / 5 + 1) as u32;
-    let month = (if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    }) as u32;
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
+    crate::audit::utc(secs)[..10].to_string()
 }
 
 /// A date written `YYYY-MM-DD` that exists in the calendar (leap years included).

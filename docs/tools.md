@@ -441,7 +441,7 @@ Read the fallback journals a generated front door wrote (set RUST_ANYTHING_FALLB
 | `repo` | string | yes | Repository root. |
 | `journals` | string[] | yes | Journal files (JSON lines), as the CLI takes them: absolute, or relative to the server's working directory. |
 | `write` | boolean |  | Store the entries outside the registry in rust/obligations-fallbacks.jsonl. |
-| `inputs` | string |  | File to create with the `app_record` inputs lines for the entries outside the registry and the ones a case would cover; the folder must exist and the file must not. |
+| `inputs` | string |  | File to create with the `app_record` inputs lines for the entries outside the registry and the ones a case would cover: absolute, or relative to the server's working directory; the folder must exist and the file must not. |
 
 ## Lift to pure Rust app
 

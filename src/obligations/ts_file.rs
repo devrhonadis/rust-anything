@@ -147,9 +147,16 @@ fn read_file(path: &str, source: &str) -> FileFacts {
             _ => None,
         })
         .collect();
+    let local_classes: HashSet<String> = module
+        .locals
+        .iter()
+        .filter(|(_, l)| matches!(l, Local::Class(_)))
+        .map(|(name, _)| name.clone())
+        .collect();
     let mut walk = Walk {
         source,
         lines: &lines,
+        local_classes,
         top_expressions,
         handled: HashSet::new(),
         named: Vec::new(),
@@ -308,6 +315,10 @@ impl<'p, 'a> Module<'p, 'a, '_> {
                         line,
                         Some(&format!("export = {}", id.name)),
                     );
+                    if let Some(Local::Class(class)) = self.locals.get(id.name.as_str()) {
+                        let class: &Class = class;
+                        self.class_members(class, "default");
+                    }
                 }
                 Expression::FunctionExpression(_)
                 | Expression::ArrowFunctionExpression(_)
@@ -414,11 +425,18 @@ impl<'p, 'a> Module<'p, 'a, '_> {
                     Some(Expression::Identifier(id)) => Some(id.name.to_string()),
                     _ => None,
                 };
+                let class = match local.as_deref().and_then(|l| self.locals.get(l)) {
+                    Some(Local::Class(class)) => Some(*class),
+                    _ => None,
+                };
                 self.named.push(Named {
                     name: "default".into(),
                     line,
                     detail: local,
                 });
+                if let Some(class) = class {
+                    self.class_members(class, "default");
+                }
             }
         }
     }
@@ -577,6 +595,7 @@ fn hidden(key: &PropertyKey, accessibility: Option<TSAccessibility>) -> bool {
 struct Walk<'s> {
     source: &'s str,
     lines: &'s Lines,
+    local_classes: HashSet<String>,
     /// The expressions that are statements at file level.
     top_expressions: HashSet<(u32, u32)>,
     /// The references to `exports` or `module.exports` whose use is understood.
@@ -843,14 +862,17 @@ impl<'a> Visit<'a> for Walk<'_> {
         let top = self.top_expressions.contains(&(it.span.start, it.span.end));
         let offset = it.span.start;
         let mut owner_name = None;
+        let mut exported = false;
         match &it.left {
             AssignmentTarget::StaticMemberExpression(m) if is_module_exports(m) => {
                 self.handled.insert(m.span.start);
                 self.module_exports(&it.right, offset, top);
+                exported = true;
             }
             AssignmentTarget::StaticMemberExpression(m) => {
                 if let Some(start) = exports_ref(&m.object) {
                     self.handled.insert(start);
+                    exported = true;
                     self.exported(m.property.name.to_string(), offset, top);
                     owner_name = Some(m.property.name.to_string());
                 } else {
@@ -862,6 +884,7 @@ impl<'a> Visit<'a> for Walk<'_> {
                     self.handled.insert(start);
                     match &m.expression {
                         Expression::StringLiteral(key) => {
+                            exported = true;
                             self.exported(key.value.display().to_string(), offset, top);
                             owner_name = Some(key.value.display().to_string());
                         }
@@ -872,6 +895,19 @@ impl<'a> Visit<'a> for Walk<'_> {
             // A variable or a pattern: not a property of `exports`. An `exports` that appears
             // there otherwise is picked up by `visit_identifier_reference`.
             _ => {}
+        }
+        if exported
+            && top
+            && let Expression::Identifier(id) = it.right.get_inner_expression()
+            && self.local_classes.contains(id.name.as_str())
+        {
+            self.unresolve(
+                offset,
+                &format!(
+                    "the class `{}` is exported by assignment: its methods are not listed",
+                    id.name
+                ),
+            );
         }
         if is_function(&it.right) {
             self.pending = owner_name;
@@ -919,6 +955,14 @@ impl<'a> Visit<'a> for Walk<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.explicit_failure(it);
+        if matches!(&it.callee, Expression::Identifier(id) if id.name == "eval")
+            && !it.arguments.is_empty()
+        {
+            self.unresolve(
+                it.span.start,
+                "code is evaluated from a string: the exports it makes are not listed",
+            );
+        }
         // The first argument of `require`: a string literal is followed by the closure, any
         // other form is a site.
         if matches!(&it.callee, Expression::Identifier(id) if id.name == "require") {

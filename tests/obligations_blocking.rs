@@ -1135,7 +1135,7 @@ fn the_lift_lines_say_which_command_unblocks_and_are_one_per_group() {
         lines[0]
     );
     assert!(
-        lines[0].contains("rust-anything obligations waive <id> --reason"),
+        lines[0].contains("rust-anything obligations waive <id>... --reason"),
         "{}",
         lines[0]
     );
@@ -1206,4 +1206,74 @@ fn a_stale_attestation_is_named_in_the_lift_line() {
             .any(|l| l.contains("with an attestation that no longer matches")),
         "{lines:#?}"
     );
+}
+
+#[test]
+fn a_route_whose_path_holds_a_line_break_cannot_forge_an_adr_title() {
+    let root = repo("ts-server", "forged-title");
+    let path = root.join("src/server.ts");
+    let text = get(&root, "src/server.ts").replace(
+        "app.get(\"/health\", (_req, res) => res.send(\"ok\"));",
+        "app.get(\"/health\", (_req, res) => res.send(\"ok\"));\napp.get(\"/x\\n## ADR-900: forged\\n\", status);",
+    );
+    std::fs::write(&path, text).unwrap();
+    let err = format!(
+        "{:#}",
+        waive(&root, &["route:*".to_string()], "test").unwrap_err()
+    );
+    assert!(
+        err.contains("more of rust/DECISIONS.md than its own section"),
+        "{err}"
+    );
+    assert!(!root.join(ADR_FILE).exists());
+    assert!(!root.join(DECISIONS_FILE).exists());
+}
+
+#[test]
+fn a_reason_with_a_control_character_is_refused() {
+    let root = repo("ts-server", "control-reason");
+    let err = format!(
+        "{:#}",
+        waive(&root, &["env:PORT".to_string()], "red \u{1b}[31m text").unwrap_err()
+    );
+    assert!(err.contains("control character"), "{err}");
+    assert!(!root.join(ADR_FILE).exists());
+}
+
+#[test]
+fn waives_run_at_the_same_time_each_keep_their_decision() {
+    let root = repo("ts-server", "parallel-waives");
+    let ids = [
+        "env:PORT",
+        "env:API_PREFIX",
+        "env:STATUS_TEXT",
+        "route:src/server.ts#GET /health",
+        "route:src/server.ts#POST /users",
+        "route:src/server.ts#GET /users/:id",
+    ];
+    std::thread::scope(|s| {
+        for id in ids {
+            let root = &root;
+            s.spawn(move || waive(root, &[id.to_string()], "in parallel").unwrap());
+        }
+    });
+    let journal = get(&root, ADR_FILE);
+    assert_eq!(journal.matches("\n## ADR-").count(), ids.len(), "{journal}");
+    let s = standing(&root).unwrap();
+    for id in ids {
+        assert!(s.waived.iter().any(|w| w.id == id), "{id}: {s:#?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn write_does_not_follow_a_ledger_link_out_of_the_repository() {
+    let root = repo("ts-server", "ledger-link");
+    let outside = scratch("ledger-link-outside").join("victim.txt");
+    std::fs::write(&outside, "keep").unwrap();
+    std::fs::create_dir_all(root.join("rust")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("rust/OBLIGATIONS.json")).unwrap();
+    let ledger = rust_anything::obligations::ledger(&root, None).unwrap();
+    assert!(rust_anything::obligations::write(&root, &ledger).is_err());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
 }

@@ -110,6 +110,7 @@ pub(super) struct Index {
     /// is not known (closed world, as for routes).
     flag_sites: Vec<(String, String)>,
     declared: Vec<Declared>,
+    subcommand_owns_options: bool,
     /// Why the registry does not allow explaining a command line that no case records (no
     /// reason: it allows it).
     closed: Option<String>,
@@ -142,6 +143,7 @@ impl Index {
                 rest_option: o.is_remainder_option(),
             })
             .collect();
+        let subcommand_owns_options = ledger.language == crate::lang::Lang::Python;
         let mut cases: Vec<Prepared> = Vec::new();
         let mut wins: Vec<Win> = Vec::new();
         for c in recorded
@@ -174,6 +176,7 @@ impl Index {
             wins,
             flag_names,
             declared,
+            subcommand_owns_options,
             closed,
             flag_sites: ledger
                 .unresolved
@@ -363,8 +366,19 @@ impl Index {
         }
         // The slice of arguments where the flag is read for this case, or `None` if it is not
         // there.
+        let flag_file = file_of(o);
         let slice = |i: usize, case: &Prepared| -> Option<Vec<String>> {
             match (&scope, &self.wins[i]) {
+                (None, Win::One { command, .. }) if self.subcommand_owns_options => {
+                    let named = &self.commands[*command];
+                    let shadowed = self.declared.iter().any(|d| {
+                        d.file == named.file
+                            && d.scope.as_deref() == Some(named.name.as_str())
+                            && d.tokens.iter().any(|t| toks.contains(t))
+                    });
+                    (named.file == flag_file && !shadowed).then(|| case.args.clone())
+                }
+                (None, Win::Many { .. }) if self.subcommand_owns_options => None,
                 (None, _) => Some(case.args.clone()),
                 (Some(_), Win::One { command, after }) if scope_commands.contains(command) => {
                     Some(case.args[*after..].to_vec())

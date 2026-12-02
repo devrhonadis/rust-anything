@@ -2,16 +2,16 @@
 //! Each writes the decision to `rust/DECISIONS.md` first, then the entry of
 //! `rust/obligations-decisions.toml` that cites it: an entry without an ADR would be refused on
 //! reading. A refusal writes nothing; what is written is written under the repository's file
-//! guard.
+//! guard, one command at a time (`rust/.rust-anything/obligations.lock`).
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use super::super::evidence::{Opened, open};
@@ -19,6 +19,37 @@ use super::super::{Completeness, Family, stays_inside};
 use super::decisions::{self, DECISIONS_FILE};
 use super::fallbacks::Class;
 use super::{World, adr};
+use crate::walk::Canonical;
+
+const LOCK_FILE: &str = "rust/.rust-anything/obligations.lock";
+
+pub(super) fn lock(repo: &Path) -> Result<fs::File> {
+    let root = repo
+        .canonical()
+        .with_context(|| format!("no folder {}", repo.display()))?;
+    check_target(&root, LOCK_FILE)?;
+    let path = root.join(LOCK_FILE);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)
+            .map_err(|e| anyhow::anyhow!("could not create {}: {e}", dir.display()))?;
+    }
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| anyhow::anyhow!("could not open {LOCK_FILE}: {e}"))?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if crate::mcp::cancelled() => {
+                bail!("the wait for {LOCK_FILE} was stopped: the call was cancelled")
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(fs::TryLockError::Error(e)) => bail!("could not lock {LOCK_FILE}: {e}"),
+        }
+    }
+}
 
 /// How many ids the context of an ADR cites before pointing to the decisions file.
 const CITED: usize = 10;
@@ -52,6 +83,7 @@ pub fn waive(repo: &Path, items: &[String], reason: &str) -> Result<Waived> {
     if items.is_empty() {
         bail!("nothing to waive: name at least one obligation");
     }
+    let _turn = lock(repo)?;
     let world = World::load(repo)?;
     let decided = world.decisions.waived();
     let blocking: BTreeSet<&str> = world
@@ -157,6 +189,7 @@ pub fn attest(repo: &Path, families: &[Family], reason: &str) -> Result<Attested
     if families.is_empty() {
         bail!("nothing to attest: name at least one family");
     }
+    let _turn = lock(repo)?;
     let world = World::load(repo)?;
     let mut seen: BTreeSet<Family> = BTreeSet::new();
     let mut snapshots = Vec::new();
@@ -449,7 +482,9 @@ pub(super) fn write(root: &Path, rel: &str, text: &str, names: TempNames) -> Res
         .unwrap_or_default();
     let (temp, mut file) = create_temp(dir, names(&name))
         .map_err(|e| anyhow::anyhow!("could not write {rel}: {e}"))?;
-    let written = file.write_all(text.as_bytes()).and_then(|()| file.flush());
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = written {
         let _ = fs::remove_file(&temp);

@@ -315,14 +315,9 @@ pub fn write_evidence(root: &Path, evidence: &Evidence) -> Result<PathBuf> {
     let root = root
         .canonical()
         .with_context(|| format!("finding {}", root.display()))?;
-    let path = root.join(EVIDENCE_FILE);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
     let json = serde_json::to_string_pretty(evidence)?;
-    std::fs::write(&path, format!("{json}\n"))
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(path)
+    crate::obligations::standing::write_in_repo(&root, EVIDENCE_FILE, &format!("{json}\n"))?;
+    Ok(root.join(EVIDENCE_FILE))
 }
 
 impl Evidence {
