@@ -1075,12 +1075,17 @@ pub fn apply_known(mut outcome: DiffOutcome, entries: &[Value]) -> DiffOutcome {
         .iter()
         .zip(&used)
         .filter(|(_, u)| !**u)
-        .map(|(e, _)| match e.get("when") {
-            Some(when) => json!({ "fn": e["fn"], "when": when, "reason": e["reason"] }),
-            None => json!({ "fn": e["fn"], "args": e["args"], "reason": e["reason"] }),
-        })
+        .map(|(e, _)| listed(e))
         .collect();
     outcome
+}
+
+/// An entry as `stale_known` lists it: without its `actual`.
+pub fn listed(entry: &Value) -> Value {
+    match entry.get("when") {
+        Some(when) => json!({ "fn": entry["fn"], "when": when, "reason": entry["reason"] }),
+        None => json!({ "fn": entry["fn"], "args": entry["args"], "reason": entry["reason"] }),
+    }
 }
 
 #[cfg(test)]

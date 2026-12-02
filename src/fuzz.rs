@@ -729,6 +729,9 @@ pub struct HeldOutOutcome {
     /// Inputs whose difference `known-diffs.jsonl` explains: not in `fresh_failed` or
     /// `perturbed_failed`.
     pub accepted: usize,
+    /// The `known-diffs.jsonl` entries that explained one of these inputs, as `stale_known` lists
+    /// them.
+    pub used_known: Vec<Value>,
     /// Every mismatch, the one with the shortest arguments first.
     pub mismatches: Vec<Value>,
     /// Inputs left out because an argument does not fit its parameter's declared type (a
@@ -1093,6 +1096,7 @@ pub fn held_out(opts: &HeldOutOptions) -> Result<HeldOutOutcome> {
         perturbed_failed: 0,
         missing: Vec::new(),
         accepted: 0,
+        used_known: Vec::new(),
         mismatches: Vec::new(),
         ill_typed: 0,
     };
@@ -1157,6 +1161,13 @@ pub fn held_out(opts: &HeldOutOptions) -> Result<HeldOutOutcome> {
     }
     outcome.missing = d.missing;
     outcome.accepted = d.accepted;
+    if d.accepted > 0 {
+        outcome.used_known = crate::recording::known_diffs(&crate_dir)?
+            .iter()
+            .map(crate::recording::listed)
+            .filter(|e| !d.stale_known.contains(e))
+            .collect();
+    }
     outcome.mismatches = d.mismatches;
     outcome
         .mismatches

@@ -613,3 +613,50 @@ fn an_int_beyond_i64_entry_does_not_hide_a_wrong_port_where_the_result_fits() {
     );
     std::fs::remove_dir_all(&repo).unwrap();
 }
+
+#[test]
+fn an_int_beyond_i64_entry_only_held_out_draws_need_is_not_reported_as_unused() {
+    if !common::have("python3") {
+        return;
+    }
+    let (repo, dir) = recorded_py("held-out-py-int-beyond-unused", PY_ADD, PY_ADD_I64, 2);
+    let cases = dir.join(harness::CASES);
+    let fits: String = std::fs::read_to_string(&cases)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.contains("\"$int\""))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert!(!fits.is_empty());
+    std::fs::write(&cases, fits).unwrap();
+    std::fs::write(
+        dir.join(rust_anything::recording::KNOWN_DIFFS),
+        "{\"fn\": \"add\", \"when\": \"int-beyond-i64\", \"reason\": \"i64 is enough for the real inputs\"}\n",
+    )
+    .unwrap();
+    let recorded = harness::diff(&harness::DiffOptions {
+        crate_dir: &dir,
+        module: None,
+        ignore_key_order: false,
+        node_args: &[],
+        float_tolerance: None,
+    })
+    .unwrap();
+    assert_eq!(recorded.failed, 0, "{:?}", recorded.mismatches);
+    assert_eq!(
+        recorded.stale_known.len(),
+        1,
+        "no recorded case needs the entry: {:?}",
+        recorded.stale_known
+    );
+
+    let checks = gate_seeded(&dir, 50, Some(SEED));
+    let (held_out, detail) = check(&checks, "held-out").unwrap_or_else(|| panic!("{checks:?}"));
+    assert!(held_out, "{detail}");
+    assert!(detail.contains("accepted as known differences"), "{detail}");
+    assert!(
+        check(&checks, "known diffs").is_none_or(|(passed, _)| passed),
+        "the held-out draws use the entry: {checks:?}"
+    );
+    std::fs::remove_dir_all(&repo).unwrap();
+}

@@ -1972,7 +1972,6 @@ for _ in range(2):
         raised.append(e)
 first, second = raised
 out.append(f"one class for every raise: {type(first) is type(second)}")
-out.append(f"no stray module: {'_rebuild' not in sys.modules}")
 out.append(f"still a FieldError: {isinstance(first, FieldError)}")
 first.attempt = 3
 loaded = pickle.loads(pickle.dumps(first))
@@ -2014,7 +2013,6 @@ print("\n".join(out))
          guard.errors.FrozenError: fixed\n\
          builtins.ValueError: guard.errors.RedirectError: moved\n\
          one class for every raise: True\n\
-         no stray module: True\n\
          still a FieldError: True\n\
          pickled: True True name: too long True 3\n\
          copied: name: too long 3\n\

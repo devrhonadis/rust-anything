@@ -1986,7 +1986,7 @@ fn run(crate_dir: &Path, node_args: &[String], opts: &GateOptions) -> Result<Gat
             float_tolerance: None,
             node_args,
         }) {
-            Ok(d) => {
+            Ok(mut d) => {
                 cases = Some((d.passed, d.total));
                 checks.push(Check {
                     fix: None,
@@ -2052,13 +2052,16 @@ fn run(crate_dir: &Path, node_args: &[String], opts: &GateOptions) -> Result<Gat
                     }
                     // The held-out check takes a while: show what is known first.
                     emit(crate_dir, &checks, &mut sent);
+                    let mut used = Vec::new();
                     checks.push(held_out_check(
                         crate_dir,
                         &manifest,
                         opts.held_out_cases,
                         opts.held_out_seed,
                         node_args,
+                        &mut used,
                     ));
+                    d.stale_known.retain(|e| !used.contains(e));
                 }
                 if !d.stale_known.is_empty() {
                     checks.push(Check {
@@ -2109,13 +2112,15 @@ fn run(crate_dir: &Path, node_args: &[String], opts: &GateOptions) -> Result<Gat
 /// and recorded arguments with one change each, run through the original and the port. `diff`
 /// replays recorded cases, which a port can match by memorising them; this is what it cannot.
 /// Skipped, with the reason as the detail, when it is off (`cases` is 0) or `fuzz` has not been
-/// tested for the unit's language.
+/// tested for the unit's language. The `known-diffs.jsonl` entries that explained a held-out
+/// input go in `used_known`.
 fn held_out_check(
     crate_dir: &Path,
     manifest: &Manifest,
     cases: usize,
     seed: Option<u64>,
     node_args: &[String],
+    used_known: &mut Vec<serde_json::Value>,
 ) -> Check {
     let name = "held-out";
     let skipped = |detail: String| Check {
@@ -2143,7 +2148,10 @@ fn held_out_check(
     });
     let secs = started.elapsed().as_secs_f64();
     let outcome = match outcome {
-        Ok(o) => o,
+        Ok(mut o) => {
+            *used_known = std::mem::take(&mut o.used_known);
+            o
+        }
         Err(e) => {
             return Check {
                 fix: None,

@@ -21,6 +21,10 @@
   `rust-anything obligations <repo> --check`; the `port_whole_app` prompt and the skill say the port
   is not done until that list is empty, and the skill forbids running `waive` or `attest`, or
   writing a binding, unasked (#1123 by @devrhonadis).
+- `gate` no longer calls a `known-diffs.jsonl` entry unused when only its `held-out` draws need
+  it. An `int-beyond-i64` entry for a function whose recording holds no overflowing int failed
+  `known diffs` ("no longer differs: remove"), and removing it failed `held-out`; an entry that
+  explains a held-out input now counts as in use.
 - A `known-diffs.jsonl` entry can cover a class of inputs, not one argument list:
   `{"fn": "add", "when": "int-beyond-i64", "reason": "..."}` explains every mismatch of `add`
   whose original result holds a Python int outside `i64` (a `{"$int": "..."}` that does not fit),
