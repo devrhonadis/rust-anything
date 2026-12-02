@@ -721,11 +721,8 @@ fn run_in(
     let start = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait()? {
-            #[cfg(unix)]
             let pipes_done =
                 writer.is_finished() && out_reader.is_finished() && err_reader.is_finished();
-            #[cfg(not(unix))]
-            let pipes_done = true;
             if pipes_done {
                 break s.code().map_or(Status::Killed, Status::Code);
             }
@@ -5004,6 +5001,34 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(3), "{script}");
             assert!(run.status == Status::Timeout, "{script}: {}", run.status);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descendant_closing_stdout_after_the_child_is_captured() {
+        let command = [
+            "/bin/sh".into(),
+            "-c".into(),
+            "(sleep 0.7; echo late) & exit 0".into(),
+        ];
+        let start = Instant::now();
+        let run = run_case(
+            &command,
+            Path::new("."),
+            &Case::new(Vec::new()),
+            Duration::from_secs(5),
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(run.status, Status::Code(0));
+        assert_eq!(run.stdout, b"late\n");
     }
 
     #[cfg(unix)]
