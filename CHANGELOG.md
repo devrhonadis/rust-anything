@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- `rust-anything obligations <repo>` lists what the original offers (exports, commands, flags,
+  routes, environment variables, error paths) and the places it could not enumerate, and writes
+  `rust/OBLIGATIONS.json` with `--write`. `--evidence` links each item to the recorded cases that
+  exercise it, and `--check` says what still blocks `app lift`, which now refuses while an item has
+  no case, a family is not attested, an expected file holds a `...` line or the front door took a
+  fallback no case explains (#1122). `obligations waive` and `obligations attest` record a
+  person's decision with an ADR, and `obligations fallbacks` reads the journal a front door writes
+  when `RUST_ANYTHING_FALLBACK_JOURNAL` is set. `gate`'s `coverage` check names the exports no case
+  exercises (#1123 by @devrhonadis).
+- The MCP server has three tools for the obligation registry. `obligations` (what the original
+  offers, and with `evidence` the cases linked to it) and `obligations_check` (what blocks
+  `app_lift`, with `clear`, one sentence per group and `closed_by_binding`) only read.
+  `obligations_fallbacks` writes only when asked: `write` stores `rust/obligations-fallbacks.jsonl`
+  and `inputs` creates the file it names, outside the repository included, as the CLI does. None
+  waives, attests or binds: those are the user's decisions. `app_lift` refused for the obligations
+  is an error with the code `obligations_open` and the command
+  `rust-anything obligations <repo> --check`; the `port_whole_app` prompt and the skill say the port
+  is not done until that list is empty, and the skill forbids running `waive` or `attest`, or
+  writing a binding, unasked (#1123 by @devrhonadis).
 - A `known-diffs.jsonl` entry can cover a class of inputs, not one argument list:
   `{"fn": "add", "when": "int-beyond-i64", "reason": "..."}` explains every mismatch of `add`
   whose original result holds a Python int outside `i64` (a `{"$int": "..."}` that does not fit),
@@ -412,25 +431,6 @@
     probe timed out.
   - Tests build ports under `target/tmp/rust-anything-ports` (`.cargo/config.toml`) instead of
     the shared cache in your home folder.
-- `rust-anything obligations <repo>` lists what the original offers (exports, commands, flags,
-  routes, environment variables, error paths) and the places it could not enumerate, and writes
-  `rust/OBLIGATIONS.json` with `--write`. `--evidence` links each item to the recorded cases that
-  exercise it, and `--check` says what still blocks `app lift`, which now refuses while an item has
-  no case, a family is not attested, an expected file holds a `...` line or the front door took a
-  fallback no case explains. `obligations waive` and `obligations attest` record a person's decision
-  with an ADR, and `obligations fallbacks` reads the journal a front door writes when
-  `RUST_ANYTHING_FALLBACK_JOURNAL` is set. `gate`'s `coverage` check names the exports no case
-  exercises.
-- The MCP server has three tools for the obligation registry. `obligations` (what the original
-  offers, and with `evidence` the cases linked to it) and `obligations_check` (what blocks
-  `app_lift`, with `clear`, one sentence per group and `closed_by_binding`) only read.
-  `obligations_fallbacks` writes only when asked: `write` stores `rust/obligations-fallbacks.jsonl`
-  and `inputs` creates the file it names, outside the repository included, as the CLI does. None
-  waives, attests or binds: those are the user's decisions. `app_lift` refused for the obligations
-  is an error with the code `obligations_open` and the command
-  `rust-anything obligations <repo> --check`; the `port_whole_app` prompt and the skill say the port
-  is not done until that list is empty, and the skill forbids running `waive` or `attest`, or
-  writing a binding, unasked.
 - `record` and `gate` report coverage for Python units too: the record driver notes the lines
   the cases run in the unit's files with the standard library (`sys.monitoring` on 3.12+,
   `sys.settrace` before) and counts the lines that hold code from the code objects, so blank
@@ -497,6 +497,23 @@
 - The PHP wrapper names the dispatcher's response variable so no parameter can shadow it: a
   by-reference parameter named `answer` used to overwrite `ret`, `after`, `stdout` and `error`
   on write-back, so a successful call returned `null` or threw.
+
+### Upgrading
+
+- `app lift` now also refuses while the obligation registry has blockers, so a port made with an
+  earlier release stops at its next lift. Run `rust-anything obligations <repo> --check` first (it
+  reads the source and the recorded cases, nothing is built), then: attest the families the
+  ledger cannot prove complete in one command (`rust-anything obligations attest command flag
+  route env error-path --reason "<why>"`, the families it names), record a case for each
+  obligation listed, name the case that exercises one in `rust/obligations-bindings.toml`
+  (`[[bind]]` with `obligation`, `cases` and `reason`), or waive what needs no case with
+  `rust-anything obligations waive <id>... --reason "<why>"`, which takes several ids and patterns
+  such as `'flag:*'`. Each decision writes an ADR in `rust/DECISIONS.md`, and commands that write
+  decisions take turns through `rust/.rust-anything/obligations.lock`.
+- `gate`'s `coverage` check now fails when an export of the unit, a method included, has no
+  recorded case, so a unit whose recording never called a method fails `gate`, and with it
+  `app wire`, `go` and `app lift`. Record a case that calls it, bind one, or waive its id from the
+  repository.
 
 ## 5.1.0 (2026-11-30)
 
